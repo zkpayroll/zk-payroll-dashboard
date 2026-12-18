@@ -23,7 +23,9 @@ import {
 } from "@/lib/treasury/reservationGuidance";
 import PartialReleaseFailureAlert from "./PartialReleaseFailureAlert";
 import { TokenTransferStatusAlert, type TokenTransferOutcome } from "./TokenTransferStatusAlert";
+import { TreasuryRollbackFailureAlert } from "./TreasuryRollbackFailureAlert";
 import type { PartialReleaseFailure } from "@/lib/treasury/partialRelease";
+import type { TreasuryRollbackAfterProofRejection } from "@/lib/treasury/rollbackFailure";
 import SupportedAssetsEmptyState from "@/components/features/assets/SupportedAssetsEmptyState";
 import { hasSupportedPayrollAssets } from "@/lib/assets/supportedAssets";
 import {
@@ -36,6 +38,8 @@ export interface TreasuryViewProps {
   configuredAssets?: Array<{ code: string; issuer?: string }>;
   releaseFailures?: PartialReleaseFailure[];
   tokenTransferOutcome?: TokenTransferOutcome | null;
+  rollbackFailure?: TreasuryRollbackAfterProofRejection | null;
+  rollbackFailures?: TreasuryRollbackAfterProofRejection[];
   initialReservations?: FundingReservation[];
   initialTimelineEvents?: FundingReservationEvent[];
   assetCode?: string;
@@ -45,6 +49,8 @@ function TreasuryView({
   configuredAssets,
   releaseFailures = [],
   tokenTransferOutcome,
+  rollbackFailure,
+  rollbackFailures = [],
   initialReservations,
   initialTimelineEvents,
   assetCode = "USDC",
@@ -166,6 +172,15 @@ function TreasuryView({
       </h2>
 
       <TokenTransferStatusAlert outcome={tokenTransferOutcome} />
+
+      <TreasuryRollbackFailureAlert rollbackFailure={rollbackFailure} />
+
+      {rollbackFailures.map((failure) => (
+        <TreasuryRollbackFailureAlert
+          key={`${failure.payrollRunId}-${failure.reservationId ?? "default"}`}
+          rollbackFailure={failure}
+        />
+      ))}
 
       {releaseFailures.map((failure) => (
         <PartialReleaseFailureAlert key={failure.releaseId} failure={failure} />

@@ -9,6 +9,10 @@ import type { UserRole } from "@/types";
 import { canCancelPayroll, getCancellationRestrictionReason } from "@/lib/auth/roles";
 import { CancellationReasonSelect } from "@/components/payroll/CancellationReasonSelect";
 import { CancellationReasonCode, getCancellationReason } from "@/lib/constants/cancellationReasons";
+import {
+  MIN_CANCELLATION_REASON_LENGTH,
+  validatePayrollCancellationReason,
+} from "@/lib/payroll/cancellation";
 import { usePayrollAuditTrailStore } from "@/stores/payrollAuditTrail";
 
 interface CancelPayrollDialogProps {
@@ -29,6 +33,7 @@ export function CancelPayrollDialog({
   const [selectedReason, setSelectedReason] = useState<string>("");
   const [customNotes, setCustomNotes] = useState<string>("");
   const [reasonError, setReasonError] = useState<string | null>(null);
+  const [notesError, setNotesError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
@@ -39,6 +44,11 @@ export function CancelPayrollDialog({
 
   const isAuthorized = canCancelPayroll(userRole);
   const restrictionReason = getCancellationRestrictionReason(userRole);
+  const requiresCustomNotes = selectedReason === "OTHER";
+  const reasonValidation = validatePayrollCancellationReason({
+    reasonCode: selectedReason,
+    notes: customNotes,
+  });
 
   const handleConfirmCancel = async () => {
     if (!isAuthorized) {
@@ -46,8 +56,14 @@ export function CancelPayrollDialog({
       return;
     }
 
-    if (!selectedReason) {
-      setReasonError("Please select a supported cancellation reason.");
+    if (!reasonValidation.valid) {
+      if (reasonValidation.field === "notes") {
+        setNotesError(reasonValidation.error);
+        setReasonError(null);
+      } else {
+        setReasonError(reasonValidation.error);
+        setNotesError(null);
+      }
       return;
     }
 
@@ -59,11 +75,10 @@ export function CancelPayrollDialog({
     setIsLoading(true);
     setError(null);
     setReasonError(null);
+    setNotesError(null);
 
     const reasonObj = getCancellationReason(selectedReason);
-    const fullReasonString = customNotes.trim()
-      ? `[${selectedReason}] ${reasonObj?.label || selectedReason} - ${customNotes.trim()}`
-      : `[${selectedReason}] ${reasonObj?.label || selectedReason}`;
+    const fullReasonString = reasonValidation.normalizedReason;
 
     try {
       const signature = await generateSignature(publicKey, payroll.id, fullReasonString);
@@ -76,7 +91,7 @@ export function CancelPayrollDialog({
           status: "cancelled",
           reason: fullReasonString,
           reasonCode: selectedReason,
-          notes: customNotes.trim() || undefined,
+          notes: reasonValidation.sanitizedNotes,
           signature: signature,
         }),
         credentials: "include",
@@ -120,6 +135,9 @@ export function CancelPayrollDialog({
     setSelectedReason(code);
     if (reasonError) {
       setReasonError(null);
+    }
+    if (notesError && code !== "OTHER") {
+      setNotesError(null);
     }
   };
 
@@ -221,20 +239,43 @@ export function CancelPayrollDialog({
             label="Required Cancellation Reason"
           />
 
-          {/* Optional Notes */}
+          {/* Additional Notes (required when OTHER is selected) */}
           <div>
             <label htmlFor="cancellation-notes" className="block text-sm font-medium text-gray-700 mb-1">
-              Additional Notes <span className="text-gray-400 font-normal">(optional)</span>
+              Additional Notes{" "}
+              {requiresCustomNotes ? (
+                <span className="text-red-600 font-normal">
+                  (required, min {MIN_CANCELLATION_REASON_LENGTH} characters) *
+                </span>
+              ) : (
+                <span className="text-gray-400 font-normal">(optional)</span>
+              )}
             </label>
             <textarea
               id="cancellation-notes"
               value={customNotes}
-              onChange={(e) => setCustomNotes(e.target.value)}
-              placeholder="Additional audit or operational context..."
+              onChange={(e) => {
+                setCustomNotes(e.target.value);
+                if (notesError) setNotesError(null);
+              }}
+              placeholder={
+                requiresCustomNotes
+                  ? "Explain why this payroll run is being cancelled (no salary amounts or emails)..."
+                  : "Additional audit or operational context..."
+              }
               disabled={isLoading || !isAuthorized}
+              required={requiresCustomNotes}
+              aria-invalid={Boolean(notesError)}
               rows={2}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:bg-gray-100 disabled:text-gray-400"
+              className={`w-full px-3 py-2 border rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent disabled:bg-gray-100 disabled:text-gray-400 ${
+                notesError ? "border-red-400" : "border-gray-300"
+              }`}
             />
+            {notesError && (
+              <p role="alert" data-testid="cancellation-notes-error" className="text-xs text-red-600 mt-1">
+                {notesError}
+              </p>
+            )}
             <p className="text-[11px] text-gray-500 mt-1">
               The reason code and notes will be cryptographically signed and stored in the compliance audit trail.
             </p>
@@ -254,7 +295,7 @@ export function CancelPayrollDialog({
           <button
             type="button"
             onClick={handleConfirmCancel}
-            disabled={isLoading || !selectedReason || !isAuthorized}
+            disabled={isLoading || !reasonValidation.valid || !isAuthorized}
             className="flex-1 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm font-medium inline-flex items-center justify-center gap-2"
           >
             {isLoading ? (

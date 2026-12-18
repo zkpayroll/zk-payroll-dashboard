@@ -1,4 +1,4 @@
-import type { Employee } from "@/types/models";
+import type { Employee, PayrollRun } from "@/types/models";
 
 /**
  * Employee commitment replacement review (#757).
@@ -29,6 +29,7 @@ import type { Employee } from "@/types/models";
 
 export type CommitmentReplacementErrorCode =
   | "EMPLOYEE_NOT_FOUND"
+  | "PAY_PERIOD_CLOSED"
   | "COMMITMENT_UNCHANGED"
   | "COMMITMENT_EMPTY"
   | "COMMITMENT_MALFORMED";
@@ -58,6 +59,53 @@ export interface CommitmentReplacementRequest {
   employee: Employee | undefined;
   nextCommitment: string;
   nextAddress?: string;
+  /** True when a pay period covering this employee has already closed (#790). */
+  isPayPeriodClosed?: boolean;
+  /** Optional closed payroll run IDs that lock commitment editing (#790). */
+  closedPeriodRunIds?: string[];
+}
+
+export interface CommitmentEditLockState {
+  isLocked: boolean;
+  lockedRunIds: string[];
+  reason: string | null;
+}
+
+/**
+ * Evaluates whether salary commitment editing is locked for an employee
+ * because one or more of their payroll runs belongs to a closed pay period (#790).
+ *
+ * PRIVACY: returns only run IDs and a generic operational message — never
+ * raw salaries, emails, or commitment hashes.
+ */
+export function evaluateEmployeeCommitmentEditLock(
+  employeeId: string,
+  payrollRuns: readonly PayrollRun[],
+  closedPayrollRunIds: readonly string[],
+): CommitmentEditLockState {
+  if (!employeeId || closedPayrollRunIds.length === 0) {
+    return { isLocked: false, lockedRunIds: [], reason: null };
+  }
+
+  const closedSet = new Set(closedPayrollRunIds);
+  const lockedRunIds = payrollRuns
+    .filter((run) => closedSet.has(run.id) && run.employeeIds.includes(employeeId))
+    .map((run) => run.id);
+
+  if (lockedRunIds.length === 0) {
+    return { isLocked: false, lockedRunIds: [], reason: null };
+  }
+
+  const periodLabel =
+    lockedRunIds.length === 1
+      ? `pay period run ${lockedRunIds[0]}`
+      : `${lockedRunIds.length} closed pay period runs (${lockedRunIds.join(", ")})`;
+
+  return {
+    isLocked: true,
+    lockedRunIds,
+    reason: `Commitment editing is locked because ${periodLabel} is closed. Reopen the pay period or wait for the next open cycle before modifying commitments.`,
+  };
 }
 
 export type CommitmentReplacementResult =
@@ -84,7 +132,13 @@ function isWellFormedCommitment(commitment: string): boolean {
 export function reviewCommitmentReplacement(
   request: CommitmentReplacementRequest,
 ): CommitmentReplacementResult {
-  const { employee, nextCommitment, nextAddress } = request;
+  const {
+    employee,
+    nextCommitment,
+    nextAddress,
+    isPayPeriodClosed = false,
+    closedPeriodRunIds = [],
+  } = request;
 
   if (!employee) {
     return {
@@ -92,6 +146,20 @@ export function reviewCommitmentReplacement(
       error: {
         code: "EMPLOYEE_NOT_FOUND",
         message: "The employee record could not be found. Refresh and try again.",
+      },
+    };
+  }
+
+  if (isPayPeriodClosed || closedPeriodRunIds.length > 0) {
+    const runContext =
+      closedPeriodRunIds.length > 0
+        ? ` (closed run${closedPeriodRunIds.length === 1 ? "" : "s"}: ${closedPeriodRunIds.join(", ")})`
+        : "";
+    return {
+      ok: false,
+      error: {
+        code: "PAY_PERIOD_CLOSED",
+        message: `Commitment editing is locked because the pay period is closed${runContext}. Reopen the pay period or apply the update in the next open cycle.`,
       },
     };
   }

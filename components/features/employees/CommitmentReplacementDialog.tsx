@@ -15,6 +15,8 @@ export interface CommitmentReplacementDialogProps {
   nextCommitment: string;
   nextAddress?: string;
   confirmedBy?: string;
+  isPayPeriodClosed?: boolean;
+  closedPeriodRunIds?: string[];
   onCancel: () => void;
   onConfirmed: () => void;
 }
@@ -41,6 +43,8 @@ export function CommitmentReplacementDialog({
   nextCommitment,
   nextAddress,
   confirmedBy,
+  isPayPeriodClosed = false,
+  closedPeriodRunIds = [],
   onCancel,
   onConfirmed,
 }: CommitmentReplacementDialogProps) {
@@ -55,6 +59,8 @@ export function CommitmentReplacementDialog({
     employee,
     nextCommitment,
     nextAddress,
+    isPayPeriodClosed,
+    closedPeriodRunIds,
   });
 
   const handleConfirm = () => {

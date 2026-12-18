@@ -38,10 +38,24 @@ export const createPayrollSchema = z.object({
   proof: z.string().min(1, "ZK proof is required"),
 });
 
-export const updatePayrollStatusSchema = z.object({
-  status: z.enum(["pending", "verified", "failed", "cancelled", "paused"]),
-  txHash: z.string().optional(),
-});
+export const updatePayrollStatusSchema = z
+  .object({
+    status: z.enum(["pending", "verified", "failed", "cancelled", "paused"]),
+    txHash: z.string().optional(),
+    cancellationReason: z
+      .string()
+      .trim()
+      .min(3, "Cancellation reason must be at least 3 characters")
+      .max(500, "Cancellation reason must be at most 500 characters")
+      .optional(),
+  })
+  .refine(
+    (data) => data.status !== "cancelled" || Boolean(data.cancellationReason && data.cancellationReason.trim().length >= 3),
+    {
+      message: "A cancellation reason (at least 3 characters) is required when cancelling a payroll run.",
+      path: ["cancellationReason"],
+    },
+  );
 
 export type CreatePayrollInput = z.infer<typeof createPayrollSchema>;
 export type UpdatePayrollStatusInput = z.infer<
@@ -61,7 +75,13 @@ export const transactionQuerySchema = paginationSchema.extend({
 
 export const cancelPayrollSchema = z.object({
   status: z.literal("cancelled"),
-  reason: z.string().min(3, "Cancellation reason must be at least 3 characters").optional(),
+  reason: z
+    .string({ required_error: "Cancellation reason is required" })
+    .trim()
+    .min(3, "Cancellation reason must be at least 3 characters")
+    .max(500, "Cancellation reason must be at most 500 characters"),
+  reasonCode: z.string().trim().min(1).optional(),
+  notes: z.string().trim().max(500).optional(),
   signature: z.string().min(1, "Signature is required for cancellation"),
 });
 
