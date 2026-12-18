@@ -9,6 +9,7 @@ import {
 import { withCors, handleOptions } from "@/lib/api/cors";
 import { parseBody, saveUploadCheckpointSchema } from "@/lib/api/validation";
 import type { UploadCheckpoint, UploadCheckpointQueryResult } from "@/types/models";
+import { resolveCheckpointWrite } from "@/lib/payroll/checkpointIdempotency";
 
 // ─── In-memory checkpoint store (demo) ───────────────────────────────────────
 //
@@ -161,11 +162,13 @@ export async function POST(request: NextRequest) {
 
   // ── 3. Idempotency: never regress a completed checkpoint ──────────────────
   const existing = checkpointStore.get(runId);
-  if (existing?.stage === "completed" && stage !== "completed") {
+  const outcome = resolveCheckpointWrite(existing, runId, stage);
+  if (outcome === "already_completed") {
     return withCors(
       successResponse(existing, {
         message: "Checkpoint already marked completed — no update applied.",
         alreadyCompleted: true,
+        idempotency: outcome,
       }),
       request,
     );
@@ -186,6 +189,7 @@ export async function POST(request: NextRequest) {
   return withCors(
     createdResponse(checkpoint, {
       message: `Checkpoint saved at stage "${stage}" for run ${runId}.`,
+      idempotency: outcome,
     }),
     request,
   );

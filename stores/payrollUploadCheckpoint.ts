@@ -19,6 +19,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { UploadCheckpoint, UploadCheckpointStage } from "@/types";
+import { resolveCheckpointWrite } from "@/lib/payroll/checkpointIdempotency";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -101,7 +102,7 @@ export const usePayrollUploadCheckpointStore = create<UploadCheckpointStore>()(
       saveCheckpoint: (runId, stage, employeeCount, proofReady) => {
         // Never overwrite a completed checkpoint with a regression.
         const existing = get().checkpoint;
-        if (existing?.runId === runId && existing.stage === "completed") return;
+        if (resolveCheckpointWrite(existing, runId, stage) === "already_completed") return;
 
         set({
           checkpoint: {
