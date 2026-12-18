@@ -1,4 +1,109 @@
 import type { PayrollRun, PayrollCancellationReason } from "@/types/models";
+import { getCancellationReason as getCancellationReasonOption } from "@/lib/constants/cancellationReasons";
+
+export const MIN_CANCELLATION_REASON_LENGTH = 3;
+export const MAX_CANCELLATION_REASON_LENGTH = 500;
+
+export interface CancellationReasonValidationInput {
+  reasonCode?: string | null;
+  notes?: string | null;
+  reason?: string | null;
+}
+
+export type CancellationReasonValidationResult =
+  | {
+      valid: true;
+      normalizedReason: string;
+      sanitizedNotes?: string;
+    }
+  | {
+      valid: false;
+      error: string;
+      field: "reasonCode" | "notes" | "reason";
+    };
+
+/**
+ * Validates that a payroll cancellation includes a concrete, privacy-safe reason.
+ * Requires a supported reason code (or free-text reason of at least 3 trimmed chars)
+ * and requires explanatory notes when the "OTHER" reason code is selected.
+ */
+export function validatePayrollCancellationReason(
+  input: CancellationReasonValidationInput,
+): CancellationReasonValidationResult {
+  const rawCode = input.reasonCode?.trim() ?? "";
+  const rawNotes = input.notes?.trim() ?? "";
+  const rawReason = input.reason?.trim() ?? "";
+
+  if (rawCode) {
+    const option = getCancellationReasonOption(rawCode);
+    if (!option) {
+      return {
+        valid: false,
+        error: "Please select a supported cancellation reason.",
+        field: "reasonCode",
+      };
+    }
+
+    if (option.code === "OTHER") {
+      if (rawNotes.length < MIN_CANCELLATION_REASON_LENGTH) {
+        return {
+          valid: false,
+          error: `Please provide a reason of at least ${MIN_CANCELLATION_REASON_LENGTH} characters when selecting "Other Reason".`,
+          field: "notes",
+        };
+      }
+    }
+
+    if (rawNotes.length > MAX_CANCELLATION_REASON_LENGTH) {
+      return {
+        valid: false,
+        error: `Cancellation notes must be at most ${MAX_CANCELLATION_REASON_LENGTH} characters.`,
+        field: "notes",
+      };
+    }
+
+    const sanitizedNotes = rawNotes ? sanitizeCancellationDetail(rawNotes) : undefined;
+    const normalizedReason = sanitizedNotes
+      ? `[${option.code}] ${option.label} - ${sanitizedNotes}`
+      : `[${option.code}] ${option.label}`;
+
+    return {
+      valid: true,
+      normalizedReason,
+      sanitizedNotes,
+    };
+  }
+
+  if (!rawReason) {
+    return {
+      valid: false,
+      error: "A cancellation reason is required before cancelling a payroll run.",
+      field: "reason",
+    };
+  }
+
+  if (rawReason.length < MIN_CANCELLATION_REASON_LENGTH) {
+    return {
+      valid: false,
+      error: `Cancellation reason must be at least ${MIN_CANCELLATION_REASON_LENGTH} characters.`,
+      field: "reason",
+    };
+  }
+
+  if (rawReason.length > MAX_CANCELLATION_REASON_LENGTH) {
+    return {
+      valid: false,
+      error: `Cancellation reason must be at most ${MAX_CANCELLATION_REASON_LENGTH} characters.`,
+      field: "reason",
+    };
+  }
+
+  const sanitizedReason = sanitizeCancellationDetail(rawReason) ?? rawReason;
+  return {
+    valid: true,
+    normalizedReason: sanitizedReason,
+  };
+}
 
 export const CANCELLATION_REASON_LABELS: Record<PayrollCancellationReason, string> = {
   treasury_insufficient: "Insufficient treasury funds",

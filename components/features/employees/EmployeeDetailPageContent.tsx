@@ -12,10 +12,13 @@ import {
   XCircle,
   RefreshCcw,
   RotateCcw,
+  Lock,
 } from "lucide-react";
 import { useEmployeeStore } from "@/stores/employees";
+import { usePeriodCloseStore } from "@/stores/periodClose";
 import { MOCK_EMPLOYEES, MOCK_PAYROLL_RUNS } from "@/lib/api/mockData";
 import type { Employee } from "@/types";
+import { evaluateEmployeeCommitmentEditLock } from "@/lib/employees/commitmentReplacementReview";
 import {
   buildCommitmentVersionHistory,
   type SalaryCommitmentVersion,
@@ -54,6 +57,7 @@ const PAYROLL_STATUS_COLOR: Record<string, string> = {
 function EmployeeDetailPageContent({ employeeId }: { employeeId: string }) {
   const router = useRouter();
   const { employees: storedEmployees, isLoading, commitmentReplacementLog } = useEmployeeStore();
+  const closedPayrollRunIds = usePeriodCloseStore((s) => s.closedPayrollRunIds);
   const [isReplacementDialogOpen, setIsReplacementDialogOpen] = useState(false);
   const [pendingCommitment, setPendingCommitment] = useState("");
   const [isRecoveryDialogOpen, setIsRecoveryDialogOpen] = useState(false);
@@ -75,6 +79,11 @@ function EmployeeDetailPageContent({ employeeId }: { employeeId: string }) {
   const payrollActivity = useMemo(
     () => MOCK_PAYROLL_RUNS.filter((run) => run.employeeIds.includes(employeeId)),
     [employeeId],
+  );
+
+  const commitmentEditLock = useMemo(
+    () => evaluateEmployeeCommitmentEditLock(employeeId, payrollActivity, closedPayrollRunIds),
+    [employeeId, payrollActivity, closedPayrollRunIds],
   );
 
   if (isLoading) {
@@ -195,7 +204,10 @@ function EmployeeDetailPageContent({ employeeId }: { employeeId: string }) {
           <button
             type="button"
             data-testid="open-commitment-replacement"
+            disabled={commitmentEditLock.isLocked}
+            title={commitmentEditLock.reason ?? "Replace salary commitment"}
             onClick={() => {
+              if (commitmentEditLock.isLocked) return;
               // Regenerated commitment hash the operator is reviewing before
               // it replaces the current one — in a real integration this
               // comes from the proof-generation pipeline, never typed by a
@@ -203,12 +215,30 @@ function EmployeeDetailPageContent({ employeeId }: { employeeId: string }) {
               setPendingCommitment(`${employee.salaryCommitment}_replacement`);
               setIsReplacementDialogOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:text-indigo-800 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
           >
-            <RefreshCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Replace Commitment
+            {commitmentEditLock.isLocked ? (
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <RefreshCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            {commitmentEditLock.isLocked ? "Commitment Locked" : "Replace Commitment"}
           </button>
         </div>
+
+        {commitmentEditLock.isLocked && commitmentEditLock.reason && (
+          <div
+            data-testid="commitment-period-lock-banner"
+            role="status"
+            className="px-6 py-3 bg-amber-50 border-b border-amber-200 flex items-start gap-2.5 text-xs text-amber-900"
+          >
+            <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Pay Period Closed — Commitment Editing Locked</p>
+              <p className="mt-0.5 text-amber-800">{commitmentEditLock.reason}</p>
+            </div>
+          </div>
+        )}
 
         <SalaryCommitmentVersionWarning
           version={employee.salaryCommitmentVersion}
@@ -293,11 +323,14 @@ function EmployeeDetailPageContent({ employeeId }: { employeeId: string }) {
                         <button
                           type="button"
                           data-testid={`recover-version-${entry.version}`}
+                          disabled={commitmentEditLock.isLocked}
+                          title={commitmentEditLock.reason ?? `Recover commitment version ${entry.version}`}
                           onClick={() => {
+                            if (commitmentEditLock.isLocked) return;
                             setSelectedRecoveryVersion(entry);
                             setIsRecoveryDialogOpen(true);
                           }}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded transition-colors"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                           aria-label={`Recover commitment version ${entry.version}`}
                         >
                           <RotateCcw className="w-3 h-3" aria-hidden="true" />
@@ -397,6 +430,8 @@ function EmployeeDetailPageContent({ employeeId }: { employeeId: string }) {
         isOpen={isReplacementDialogOpen}
         employee={employee}
         nextCommitment={pendingCommitment}
+        isPayPeriodClosed={commitmentEditLock.isLocked}
+        closedPeriodRunIds={commitmentEditLock.lockedRunIds}
         onCancel={() => setIsReplacementDialogOpen(false)}
         onConfirmed={() => setIsReplacementDialogOpen(false)}
       />
