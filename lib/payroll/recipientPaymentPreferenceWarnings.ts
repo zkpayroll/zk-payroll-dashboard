@@ -61,6 +61,18 @@ export interface RecipientPaymentPreferenceValidation {
   validatedAt: string;
 }
 
+function privacySafeRecipientLabel(preference: RecipientPaymentPreference): string {
+  const label = preference.label?.trim();
+  if (label && !/[@$]/.test(label) && !/\d{4,}/.test(label) && label.length <= 64) {
+    return label;
+  }
+  const id = preference.id?.trim();
+  if (id && id.length <= 64 && !/^[A-Z][A-Z0-9]{39,}$/.test(id) && !/^[a-zA-Z0-9_-]{24,}$/.test(id)) {
+    return id;
+  }
+  return "Recipient";
+}
+
 /**
  * Validates a recipient's payment preferences and surfaces contextual warnings.
  *
@@ -73,7 +85,7 @@ export function validateRecipientPaymentPreference(
   companyDefaultAsset?: string,
 ): RecipientPaymentPreferenceValidation {
   const warnings: PaymentPreferenceWarning[] = [];
-  const recipientLabel = preference.label || preference.id;
+  const recipientLabel = privacySafeRecipientLabel(preference);
 
   // Check if preference is verified
   if (preference.preferredAsset && preference.isVerified === false) {
