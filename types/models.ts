@@ -1,4 +1,5 @@
 import type { StellarNetwork } from "./stellar";
+import type { PayrollConfigurationSnapshot } from "./policy";
 
 export type OnboardingStatus = "not_started" | "in_progress" | "completed";
 
@@ -318,12 +319,12 @@ export interface PayrollWizardState {
   employeeIds: string[];
   totalAmount: number;
   /**
-   * Version of the saved payroll policy snapshotted when this draft started
-   * (#534). The badge on the review/confirm steps compares it against the
-   * active version so a mid-run policy change is visible. Null when the draft
-   * predates version snapshotting or no saved policy existed.
+   * Version of the saved payroll policy captured with the immutable
+   * configuration snapshot when this draft started (#534).
    */
   instructionVersion?: number | null;
+  /** Immutable payroll policy values captured when the run draft started. */
+  configurationSnapshot?: PayrollConfigurationSnapshot | null;
   proof: string | null;
   proofStatus: "idle" | "generating" | "success" | "error";
   proofError: string | null;

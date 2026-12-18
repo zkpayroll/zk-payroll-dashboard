@@ -42,6 +42,9 @@ describe("Executive Approval Queue (Issue #218)", () => {
     expect(screen.getByText("Executive Approval Queue")).toBeInTheDocument();
     expect(screen.getByText("draft_test_100")).toBeInTheDocument();
     expect(screen.getByText("$10,000 USD")).toBeInTheDocument();
+    expect(
+      screen.getByText(/approval expiry starts when the required quorum is reached/i),
+    ).toBeInTheDocument();
   });
 
   it("requires the policy's baseline approval count before releasing a draft", () => {
@@ -64,6 +67,7 @@ describe("Executive Approval Queue (Issue #218)", () => {
     draft = store.drafts.find((d) => d.id === "draft_test_100");
     expect(draft?.approvalStatus).toBe("approved");
     expect(draft?.approvalHistory).toHaveLength(2);
+    expect(screen.getByTestId("approval-expiry-active")).toBeInTheDocument();
   });
 
   it("allows rejecting a payroll draft", () => {

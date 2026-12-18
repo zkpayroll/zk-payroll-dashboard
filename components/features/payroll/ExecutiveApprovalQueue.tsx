@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import DelegatedApproverPanel from "@/components/features/approvals/DelegatedApproverPanel";
+import ApprovalExpiryBadge from "@/components/signing/ApprovalExpiryBadge";
+import type { ApprovalExpiryInput } from "@/lib/date/approvalExpiry";
 
 function correctionExpiry(draft: ApprovalDraft): number | null {
   if (draft.correctionExpiresAt) {
@@ -265,6 +267,27 @@ export function ExecutiveApprovalQueue() {
                 totalAmount: draft.totalAmount,
               });
               const approversRecorded = approvalsRecorded(draft);
+              const latestApprovalAt = draft.approvalHistory
+                ?.slice()
+                .reverse()
+                .find((entry) => entry.action === "approved")?.approvedAt ?? null;
+              let approvalExpiryInput: ApprovalExpiryInput | null = null;
+              if (draft.approvalStatus === "approved") {
+                let expiresAt: string | null = null;
+                if (latestApprovalAt) {
+                  const approvalDate = new Date(latestApprovalAt);
+                  if (Number.isFinite(approvalDate.getTime())) {
+                    approvalDate.setDate(approvalDate.getDate() + 7);
+                    expiresAt = approvalDate.toISOString();
+                  }
+                }
+                approvalExpiryInput = {
+                  approvedAt: latestApprovalAt,
+                  expiresAt,
+                  approvalStatus: "approved",
+                  hasApproval: true,
+                };
+              }
               return (
             <div
               key={draft.id}
@@ -321,6 +344,12 @@ export function ExecutiveApprovalQueue() {
                 </div>
               </div>
 
+              {approvalExpiryInput && (
+                <div aria-label="Approval expiry guidance">
+                  <ApprovalExpiryBadge approval={approvalExpiryInput} />
+                </div>
+              )}
+
               {draft.approvalHistory && draft.approvalHistory.length > 0 && (
                 <div className="border-t pt-3 space-y-1">
                   <h4 className="text-xs font-semibold text-gray-700">Review History:</h4>
@@ -344,6 +373,9 @@ export function ExecutiveApprovalQueue() {
 
               {draft.approvalStatus === "pending_executive_approval" && (
                 <div className="flex flex-col gap-2 border-t pt-3">
+                  <p className="text-xs text-amber-800" role="note">
+                    Approval expiry starts when the required quorum is reached. Complete signing within seven days; request fresh approval if the window expires.
+                  </p>
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
                     <input
                       type="text"

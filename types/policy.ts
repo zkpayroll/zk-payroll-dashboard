@@ -70,6 +70,17 @@ export interface PayrollPolicy {
   auditRetention: AuditRetentionPolicy;
 }
 
+type DeepReadonly<T> = T extends object
+  ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+  : T;
+
+export interface PayrollConfigurationSnapshot {
+  readonly version: number;
+  readonly compiledDigest: string;
+  readonly capturedAt: string;
+  readonly policy: DeepReadonly<PayrollPolicy>;
+}
+
 export type PolicyValidationSeverity = "error" | "warning" | "info";
 
 export interface PolicyValidationIssue {

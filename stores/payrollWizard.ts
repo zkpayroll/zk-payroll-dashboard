@@ -23,6 +23,9 @@ interface PayrollWizardStore extends PayrollWizardState {
   setTransactionHash: (hash: string | null) => void;
   /** Snapshot the saved policy's version for this draft (#534). */
   setInstructionVersion: (version: number | null) => void;
+  setConfigurationSnapshot: (
+    snapshot: PayrollWizardState["configurationSnapshot"],
+  ) => void;
   setIsProofNearingExpiration: (val: boolean) => void;
   setTreasuryBalanceOverride: (balance: number | null) => void;
   reset: () => void;
@@ -48,6 +51,8 @@ const initialState: PayrollWizardState = {
   isProofNearingExpiration: false,
   treasuryBalanceOverride: null,
   interruptedAtStep: null,
+  instructionVersion: null,
+  configurationSnapshot: null,
 };
 
 /**
@@ -92,6 +97,8 @@ export const usePayrollWizardStore = create<PayrollWizardStore>()(
       setSubmissionError: (submissionError) => set({ submissionError }),
       setTransactionHash: (transactionHash) => set({ transactionHash }),
       setInstructionVersion: (instructionVersion) => set({ instructionVersion }),
+      setConfigurationSnapshot: (configurationSnapshot) =>
+        set({ configurationSnapshot }),
       setIsProofNearingExpiration: (isProofNearingExpiration) => set({ isProofNearingExpiration }),
       setTreasuryBalanceOverride: (treasuryBalanceOverride) => set({ treasuryBalanceOverride }),
       reset: () => set({ ...initialState }),
@@ -133,6 +140,8 @@ export const usePayrollWizardStore = create<PayrollWizardStore>()(
           state.proofStatus === "generating" || state.submissionStatus === "submitting"
             ? state.currentStep
             : state.interruptedAtStep ?? null,
+        instructionVersion: state.instructionVersion ?? null,
+        configurationSnapshot: state.configurationSnapshot ?? null,
       }),
     },
   ),
