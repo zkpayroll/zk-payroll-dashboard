@@ -22,6 +22,8 @@ export interface FundingSourceReadinessResult {
   totalRequired: number;
   shortfall: number;
   canProceed: boolean;
+  /** Field-level input problems. Names fields only, never their values. */
+  inputErrors: string[];
 }
 
 export interface FundingSourceReadinessInputs {
@@ -39,6 +41,42 @@ export interface FundingSourceReadinessInputs {
 }
 
 const DEFAULT_BUFFER_RESERVE = 25_000;
+
+function isNonNegativeFinite(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Checks numeric inputs before any readiness rule runs. Messages name the
+ * field only, so payroll amounts never appear in errors or logs.
+ */
+export function validateFundingSourceInputs(
+  inputs: FundingSourceReadinessInputs,
+): string[] {
+  const errors: string[] = [];
+  if (!isNonNegativeFinite(inputs.treasuryBalance)) {
+    errors.push("treasuryBalance must be a finite, non-negative number.");
+  }
+  if (!isNonNegativeFinite(inputs.projectedPayroll)) {
+    errors.push("projectedPayroll must be a finite, non-negative number.");
+  }
+  if (
+    inputs.bufferReserve !== undefined &&
+    !isNonNegativeFinite(inputs.bufferReserve)
+  ) {
+    errors.push("bufferReserve must be a finite, non-negative number.");
+  }
+  if (inputs.walletBalance != null && !isNonNegativeFinite(inputs.walletBalance)) {
+    errors.push("walletBalance must be a finite, non-negative number.");
+  }
+  if (
+    inputs.pendingFundingAmount != null &&
+    !isNonNegativeFinite(inputs.pendingFundingAmount)
+  ) {
+    errors.push("pendingFundingAmount must be a finite, non-negative number.");
+  }
+  return errors;
+}
 
 function evaluateTreasurySource(
   inputs: FundingSourceReadinessInputs,
@@ -195,13 +233,32 @@ function evaluatePendingFundingSource(
 export function computeFundingSourceReadiness(
   inputs: FundingSourceReadinessInputs,
 ): FundingSourceReadinessResult {
+  const inputErrors = validateFundingSourceInputs(inputs);
+  if (inputErrors.length > 0) {
+    // Readiness cannot be judged from invalid numbers, so block with no sources.
+    return {
+      overall: "blocked",
+      sources: [],
+      totalAvailable: 0,
+      totalRequired: 0,
+      shortfall: 0,
+      canProceed: false,
+      inputErrors,
+    };
+  }
+
   const sources: FundingSource[] = [
     evaluateTreasurySource(inputs),
     evaluateWalletSource(inputs),
     evaluatePendingFundingSource(inputs),
   ];
 
-  const totalAvailable = sources.reduce((sum, s) => sum + s.available, 0);
+  // Only the treasury balance is in payroll currency and confirmed. Wallet XLM
+  // is a different unit, and pending funding is not yet confirmed, so neither
+  // counts toward payroll coverage. They are still reported on their sources.
+  const totalAvailable = sources
+    .filter((s) => s.type === "treasury")
+    .reduce((sum, s) => sum + s.available, 0);
   const totalRequired = inputs.projectedPayroll;
   const shortfall = Math.max(0, totalRequired - totalAvailable);
 
@@ -221,5 +278,6 @@ export function computeFundingSourceReadiness(
     totalRequired,
     shortfall,
     canProceed,
+    inputErrors,
   };
 }
