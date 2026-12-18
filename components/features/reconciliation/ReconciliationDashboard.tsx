@@ -6,8 +6,13 @@ import EmptyState from "@/components/ui/EmptyState";
 import { buildReconciliationDashboard, type ReconciliationHealthStatus, type ReconciliationPeriodInput } from "@/lib/sdk/reconciliation";
 import { RECONCILIATION_PRIVACY_NOTICE } from "@/lib/privacy/reconciliation";
 import { buildMockReconciliationPeriods } from "@/lib/reconciliation/mockDashboardInputs";
+import {
+  MOCK_SETTLEMENT_RETRY_ATTEMPTS,
+  type SettlementRetryAttempt,
+} from "@/lib/reconciliation/settlementRetryHistory";
 import { AssetLiabilityChart } from "./AssetLiabilityChart";
 import { PeriodLiabilityCard } from "./PeriodLiabilityCard";
+import { SettlementRetryHistoryPanel } from "./SettlementRetryHistoryPanel";
 
 const OVERALL_BANNER: Record<
   ReconciliationHealthStatus,
@@ -36,11 +41,14 @@ const OVERALL_BANNER: Record<
 export interface ReconciliationDashboardProps {
   /** Defaults to the app's mock fixtures. Pass an explicit list (incl. []) for tests/stories. */
   periods?: ReconciliationPeriodInput[];
+  /** Optional settlement retry attempt history to display (#789). */
+  settlementRetryAttempts?: SettlementRetryAttempt[];
   isLoading?: boolean;
 }
 
 export function ReconciliationDashboard({
   periods = buildMockReconciliationPeriods(),
+  settlementRetryAttempts = MOCK_SETTLEMENT_RETRY_ATTEMPTS,
   isLoading = false,
 }: ReconciliationDashboardProps) {
   const summary = useMemo(() => buildReconciliationDashboard(periods), [periods]);
@@ -100,6 +108,8 @@ export function ReconciliationDashboard({
           <PeriodLiabilityCard key={period.periodId} period={period} />
         ))}
       </div>
+
+      <SettlementRetryHistoryPanel attempts={settlementRetryAttempts} />
     </div>
   );
 }

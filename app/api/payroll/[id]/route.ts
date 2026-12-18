@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/response";
 import { withCors, handleOptions } from "@/lib/api/cors";
 import { updatePayrollStatusSchema, parseBody, cancelPayrollSchema } from "@/lib/api/validation";
+import { sanitizeCancellationDetail } from "@/lib/payroll/cancellation";
 import { MOCK_PAYROLL_RUNS } from "@/lib/api/mockData";
 
 interface RouteContext {
@@ -200,9 +201,17 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       return withCors(validationErrorResponse(parsed.errors), request);
     }
 
+    const sanitizedPatch =
+      parsed.data.status === "cancelled" && parsed.data.cancellationReason
+        ? {
+            ...parsed.data,
+            cancellationReason: sanitizeCancellationDetail(parsed.data.cancellationReason),
+          }
+        : parsed.data;
+
     const updated = {
       ...payroll,
-      ...parsed.data,
+      ...sanitizedPatch,
       updatedAt: new Date().toISOString(),
     };
     return withCors(successResponse(updated), request);
@@ -244,12 +253,18 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
       return withCors(validationErrorResponse(parsed.errors), request);
     }
 
+    const sanitizedReason = sanitizeCancellationDetail(parsed.data.reason) ?? parsed.data.reason;
+    const sanitizedNotes = parsed.data.notes
+      ? sanitizeCancellationDetail(parsed.data.notes)
+      : undefined;
+
     const updated = {
       ...payroll,
       status: "cancelled",
       cancelledAt: new Date().toISOString(),
       cancelledBy: payload.publicKey,
-      cancellationReason: body.reason || "Admin cancellation",
+      cancellationReason: sanitizedReason,
+      ...(sanitizedNotes ? { cancellationDetail: sanitizedNotes } : {}),
       updatedAt: new Date().toISOString(),
     };
 
