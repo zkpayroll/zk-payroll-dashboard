@@ -114,12 +114,17 @@ export default function DashboardEmployeeEligibilityStatusCheck({
             {result.summaryMessage}
           </p>
 
-          {!isValid && (
+          {result.status !== "valid" && (
             <div className="mt-3">
               <ul className="space-y-2 text-xs text-amber-800">
                 {result.suspendedCount > 0 && (
                   <li>
                     • {result.suspendedCount} {result.suspendedCount === 1 ? "employee is" : "employees are"} suspended.
+                  </li>
+                )}
+                {result.malformedCount > 0 && (
+                  <li>
+                    • {result.malformedCount} {result.malformedCount === 1 ? "record" : "records"} could not be checked.
                   </li>
                 )}
                 {result.inactiveCount > 0 && (

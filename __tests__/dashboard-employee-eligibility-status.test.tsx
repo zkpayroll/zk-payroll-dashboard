@@ -87,3 +87,47 @@ describe("evaluateEmployeeEligibilityStatus", () => {
     expect(result.inactiveCount).toBe(1);
   });
 });
+
+describe("evaluateEmployeeEligibilityStatus — edge cases", () => {
+  it("counts suspended and inactive separately and never double counts one employee", () => {
+    const result = evaluateEmployeeEligibilityStatus([
+      makeEmployee({ isActive: false, status: "inactive", lifecycleStatus: "suspended" }),
+    ]);
+    expect(result.ineligibleCount).toBe(1);
+    expect(result.ineligibleCount).toBe(result.suspendedCount + result.inactiveCount);
+  });
+
+  it("treats a non-array roster as empty instead of throwing", () => {
+    const result = evaluateEmployeeEligibilityStatus(null as unknown as Employee[]);
+    expect(result.status).toBe("valid");
+    expect(result.totalEmployees).toBe(0);
+  });
+
+  it("flags malformed records as invalid and counts them without describing them", () => {
+    const result = evaluateEmployeeEligibilityStatus([
+      makeEmployee(),
+      null as unknown as Employee,
+      { name: "Secret Name", salary: 9999 } as unknown as Employee,
+    ]);
+    expect(result.status).toBe("invalid");
+    expect(result.malformedCount).toBe(2);
+    expect(result.eligibleCount).toBe(1);
+    expect(result.summaryMessage).not.toMatch(/Secret|9999/);
+  });
+
+  it("keeps employee names and salaries out of the rendered summary", () => {
+    render(
+      <DashboardEmployeeEligibilityStatusCheck
+        employees={[makeEmployee({ name: "Amara Diallo", salary: 4242, isActive: false, status: "inactive" })]}
+      />
+    );
+    const section = screen.getByTestId("dashboard-employee-eligibility");
+    expect(section.textContent).not.toMatch(/Amara|4242/);
+  });
+
+  it("shows a notice for malformed records in the rendered component", () => {
+    render(<DashboardEmployeeEligibilityStatusCheck employees={[null as unknown as Employee]} />);
+    expect(screen.getByTestId("dashboard-employee-eligibility")).toHaveAttribute("data-status", "invalid");
+    expect(screen.getByText(/1 record could not be checked/i)).toBeInTheDocument();
+  });
+});
