@@ -75,9 +75,13 @@ import { usePayrollPolicyStore } from "@/stores/payrollPolicy";
 import { ContractBatchLimitWarning } from "@/components/features/payroll/ContractBatchLimitWarning";
 import { PayrollInstructionVersionBadge } from "@/components/features/payroll/PayrollInstructionVersionBadge";
 import {
-  getDraftInstructionVersion,
   getInstructionVersionStatus,
 } from "@/src/payroll/instructionVersion";
+import {
+  createPayrollConfigurationSnapshot,
+  validatePayrollConfigurationSnapshot,
+} from "@/lib/payroll/configurationSnapshot";
+import { PayrollConfigurationSnapshotPanel } from "@/components/features/payroll/PayrollConfigurationSnapshotPanel";
 import PayrollSubmissionSequenceWarning from "./PayrollSubmissionSequenceWarning";
 import { validatePayrollOperatorPermission } from "@/lib/payroll/permissions";
 import { usePayrollUploadCheckpointStore } from "@/stores/payrollUploadCheckpoint";
@@ -144,6 +148,7 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
     submissionError,
     transactionHash,
     instructionVersion,
+    configurationSnapshot,
     nextStep,
     prevStep,
     goToStep,
@@ -156,6 +161,7 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
     setSubmissionError,
     setTransactionHash,
     setInstructionVersion,
+    setConfigurationSnapshot,
     reset,
     hasDraft,
     restoreDraft,
@@ -241,13 +247,23 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
       return;
     }
 
+    const snapshotResult = createPayrollConfigurationSnapshot(
+      usePayrollPolicyStore.getState().savedPolicy,
+    );
+    if (!snapshotResult.ok) {
+      toast.error("Payroll policy could not be snapshotted", {
+        description: snapshotResult.message,
+      });
+      return;
+    }
+
     const selected = MOCK_EMPLOYEES.map((e) => e.id);
     const runId = `run_${Date.now()}`;
     setPayrollRunId(runId);
     setEmployeeIds(selected);
     setTotalAmount(MOCK_EMPLOYEES.reduce((sum, e) => sum + e.salary, 0));
-    // #534 — anchor this draft to the saved policy version it will execute under.
-    setInstructionVersion(getDraftInstructionVersion(usePayrollPolicyStore.getState().savedPolicy));
+    setConfigurationSnapshot(snapshotResult.snapshot);
+    setInstructionVersion(snapshotResult.snapshot.version);
     draftResolvedRef.current = true;
     initialEventRecordedRef.current = true;
 
@@ -276,6 +292,7 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
     setEmployeeIds,
     setTotalAmount,
     setInstructionVersion,
+    setConfigurationSnapshot,
     addApprovalEvent,
     walletPublicKey,
     logEvent,
@@ -286,6 +303,22 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
     if (isWrongNetwork) {
       toast.error("Wrong network", {
         description: `Switch your wallet to ${expectedNetwork} to continue.`,
+      });
+      return;
+    }
+
+    const draftState = usePayrollWizardStore.getState();
+    const snapshotResult = validatePayrollConfigurationSnapshot(
+      draftState.configurationSnapshot,
+    );
+    if (
+      !snapshotResult.ok ||
+      snapshotResult.snapshot.version !== draftState.instructionVersion
+    ) {
+      toast.error("Payroll configuration snapshot needs review", {
+        description: snapshotResult.ok
+          ? "The snapshot does not match the policy version recorded for this draft. Start a new payroll draft."
+          : snapshotResult.message,
       });
       return;
     }
@@ -365,6 +398,28 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
     if (isWrongNetwork) {
       toast.error("Wrong network", {
         description: `Switch your wallet to ${expectedNetwork} to continue.`,
+      });
+      return;
+    }
+
+    const draftState = usePayrollWizardStore.getState();
+    const snapshotResult = validatePayrollConfigurationSnapshot(
+      draftState.configurationSnapshot,
+    );
+    if (
+      !snapshotResult.ok ||
+      snapshotResult.snapshot.version !== draftState.instructionVersion
+    ) {
+      const message = snapshotResult.ok
+        ? "The snapshot does not match the policy version recorded for this draft. Start a new payroll draft."
+        : snapshotResult.message;
+      setProof(null);
+      setProofStatus("idle");
+      setProofError(null);
+      setDraftChecksumWarning(message);
+      goToStep("review");
+      toast.error("Payroll configuration snapshot needs review", {
+        description: message,
       });
       return;
     }
@@ -870,6 +925,7 @@ function PayrollWizard(_props: PayrollWizardProps = {}) {
             employeeIds={employeeIds}
             selectedEmployees={selectedEmployees}
             totalAmount={totalAmount}
+            configurationSnapshot={configurationSnapshot}
             onStart={handleStartPayroll}
             onNext={handleReviewNext}
             isWrongNetwork={isWrongNetwork}
@@ -932,6 +988,7 @@ function ReviewStep({
   employeeIds,
   selectedEmployees,
   totalAmount,
+  configurationSnapshot,
   onStart,
   onNext,
   isWrongNetwork,
@@ -939,6 +996,7 @@ function ReviewStep({
   employeeIds: string[];
   selectedEmployees: Employee[];
   totalAmount: number;
+  configurationSnapshot: unknown;
   onStart: () => void;
   onNext: () => void;
   isWrongNetwork: boolean;
@@ -991,6 +1049,7 @@ function ReviewStep({
           />
         </div>
       )}
+      <PayrollConfigurationSnapshotPanel value={configurationSnapshot} />
       <DuplicateWarningPanel employees={selectedEmployees} />
       <InactiveEmployeeWarning
         employees={MOCK_EMPLOYEES}

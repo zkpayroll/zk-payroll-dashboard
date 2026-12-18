@@ -7,6 +7,7 @@ import {
 } from "@/stores/payrollWizard";
 import { usePayrollPolicyStore } from "@/stores/payrollPolicy";
 import { getInstructionVersionStatus } from "@/src/payroll/instructionVersion";
+import { createPayrollConfigurationSnapshot } from "@/lib/payroll/configurationSnapshot";
 
 describe("PayrollInstructionVersionBadge (#534)", () => {
   it("renders the version as a current status when draft matches active", () => {
@@ -53,8 +54,19 @@ describe("wizard store integration (#534)", () => {
     store.setInstructionVersion(3);
     expect(usePayrollWizardStore.getState().instructionVersion).toBe(3);
 
+    const snapshot = createPayrollConfigurationSnapshot(
+      usePayrollPolicyStore.getState().savedPolicy,
+    );
+    expect(snapshot.ok).toBe(true);
+    if (!snapshot.ok) return;
+    store.setConfigurationSnapshot(snapshot.snapshot);
+    expect(usePayrollWizardStore.getState().configurationSnapshot).toEqual(
+      snapshot.snapshot,
+    );
+
     usePayrollWizardStore.getState().clearDraft();
     expect(usePayrollWizardStore.getState().instructionVersion).toBeNull();
+    expect(usePayrollWizardStore.getState().configurationSnapshot).toBeNull();
   });
 
   it("derives a stale state when the saved policy version bumps mid-run", () => {
