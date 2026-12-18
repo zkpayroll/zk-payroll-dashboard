@@ -90,6 +90,16 @@ function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
               <span>Draft lock expired</span>
             </div>
           )}
+          {lockState.status === "invalid" && (
+            <div
+              data-testid="draft-lock-state"
+              className="flex items-center gap-1.5 mt-1.5 text-xs font-medium text-red-700"
+              title={lockState.issues.map((issue) => issue.message).join(" ")}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>Draft lock needs attention</span>
+            </div>
+          )}
           <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
             <span>{draft.payPeriod}</span>
             <span>{draft.currency}</span>
