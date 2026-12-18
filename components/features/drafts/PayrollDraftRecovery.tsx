@@ -14,10 +14,12 @@ import {
   CheckCircle2,
   XCircle,
   UserRound,
+  Lock,
 } from "lucide-react";
 import { usePayrollDraftsStore } from "@/stores/payrollDrafts";
 import type { PayrollDraft, DraftStatus } from "@/stores/payrollDrafts";
 import { resolveDraftOwnership } from "@/lib/payroll/draftOwnership";
+import { evaluatePayrollDraftLockState } from "@/lib/payroll/draftLockState";
 
 const STATUS_CONFIG: Record<DraftStatus, { label: string; color: string; bg: string; icon: React.ReactNode }> = {
   draft: { label: "Draft", color: "text-blue-700", bg: "bg-blue-50 border-blue-200", icon: <FileText className="w-3.5 h-3.5" /> },
@@ -40,6 +42,7 @@ function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
   // rendered it — so "Recover" offered a draft with no hint of whose work it
   // was. Owner identity only; never a salary, address or employee detail.
   const ownership = resolveDraftOwnership(draft);
+  const lockState = evaluatePayrollDraftLockState(draft);
 
   return (
     <div className={`border rounded-lg p-4 transition-colors ${isExpired ? "opacity-60" : "hover:bg-muted/50"}`}>
@@ -69,6 +72,24 @@ function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
               <span className="text-muted-foreground">&middot; {ownership.age}</span>
             )}
           </div>
+          {lockState.isLocked && (
+            <div
+              data-testid="draft-lock-state"
+              className="flex items-center gap-1.5 mt-1.5 text-xs font-medium text-amber-700"
+            >
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>Locked by {lockState.lockedBy ?? "another operator"}</span>
+            </div>
+          )}
+          {lockState.status === "expired" && (
+            <div
+              data-testid="draft-lock-state"
+              className="flex items-center gap-1.5 mt-1.5 text-xs text-muted-foreground"
+            >
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>Draft lock expired</span>
+            </div>
+          )}
           <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
             <span>{draft.payPeriod}</span>
             <span>{draft.currency}</span>
@@ -93,7 +114,7 @@ function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {draft.status === "draft" && !isExpired && (
+          {draft.status === "draft" && !isExpired && !lockState.isLocked && (
             <button
               onClick={onRecover}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"

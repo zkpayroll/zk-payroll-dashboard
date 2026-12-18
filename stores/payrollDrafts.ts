@@ -7,6 +7,7 @@ import {
   type DraftContentChecksumInput,
 } from "@/lib/payroll/draftProvenance";
 import type { DraftProvenanceEntry } from "@/types/models";
+import { evaluatePayrollDraftLockState } from "@/lib/payroll/draftLockState";
 
 export type DraftStatus = "draft" | "recovering" | "recovered" | "expired" | "discarded";
 
@@ -22,6 +23,11 @@ export interface PayrollDraft {
   updatedAt: string;
   expiresAt: string;
   lastSavedBy?: string;
+  isLocked?: boolean;
+  lockedBy?: string;
+  lockedAt?: string;
+  lockExpiresAt?: string;
+  lockReason?: string;
   recoveryToken?: string;
   error?: string;
   metadata?: Record<string, unknown>;
@@ -58,6 +64,9 @@ interface PayrollDraftsStore {
   getActiveDraft: () => PayrollDraft | null;
   getDraftProvenance: (id: string) => DraftProvenanceEntry[];
   cleanupExpired: () => void;
+  lockDraft: (id: string, options: { lockedBy: string; expiresAt: string; reason?: string }) => boolean;
+  unlockDraft: (id: string, options?: { actor?: string }) => boolean;
+  isDraftLocked: (id: string) => boolean;
   reset: () => void;
 }
 
@@ -113,6 +122,15 @@ export const usePayrollDraftsStore = create<PayrollDraftsStore>()(
         set((state) => {
           const draft = state.drafts.find((d) => d.id === id);
           if (!draft) return state;
+          const lock = evaluatePayrollDraftLockState(draft);
+          if (
+            lock.isLocked &&
+            draft.lockedBy?.trim() &&
+            draft.lockedBy.trim() !== actor &&
+            actor !== SYSTEM_ACTOR
+          ) {
+            return state;
+          }
 
           const merged = { ...draft, ...updates, updatedAt: new Date().toISOString() };
           const input: DraftContentChecksumInput = {
@@ -207,6 +225,56 @@ export const usePayrollDraftsStore = create<PayrollDraftsStore>()(
             return d;
           }),
         })),
+      lockDraft: (id, options) => {
+        const lockedBy = options.lockedBy.trim();
+        if (!lockedBy) return false;
+        const lockExpiry = Date.parse(options.expiresAt);
+        if (!Number.isFinite(lockExpiry) || lockExpiry <= Date.now()) return false;
+
+        let acquired = false;
+        set((state) => ({
+          drafts: state.drafts.map((draft) => {
+            if (draft.id !== id) return draft;
+            if (evaluatePayrollDraftLockState(draft).isLocked) return draft;
+            acquired = true;
+            return {
+              ...draft,
+              isLocked: true,
+              lockedBy,
+              lockedAt: new Date().toISOString(),
+              lockExpiresAt: new Date(lockExpiry).toISOString(),
+              lockReason: options.reason?.trim() || undefined,
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        }));
+        return acquired;
+      },
+      unlockDraft: (id, options) => {
+        let unlocked = false;
+        set((state) => ({
+          drafts: state.drafts.map((draft) => {
+            if (draft.id !== id) return draft;
+            const lock = evaluatePayrollDraftLockState(draft);
+            if (!lock.isLocked && !draft.isLocked) return draft;
+            if (
+              options?.actor &&
+              draft.lockedBy?.trim() &&
+              draft.lockedBy.trim() !== options.actor.trim()
+            ) {
+              return draft;
+            }
+            unlocked = true;
+            const { isLocked, lockedBy, lockedAt, lockExpiresAt, lockReason, ...rest } = draft;
+            return rest as PayrollDraft;
+          }),
+        }));
+        return unlocked;
+      },
+      isDraftLocked: (id) => {
+        const draft = get().drafts.find((item) => item.id === id);
+        return draft ? evaluatePayrollDraftLockState(draft).isLocked : false;
+      },
       reset: () => set(initialState),
     }),
     { name: "zk-payroll-drafts" }
