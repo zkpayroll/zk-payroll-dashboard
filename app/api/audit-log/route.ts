@@ -4,6 +4,7 @@ import {
   errorResponse,
 } from "@/lib/api/response";
 import { withCors, handleOptions } from "@/lib/api/cors";
+import { parseAuditHistoryPagination } from "@/src/payroll/auditHistoryPagination";
 
 const AUDIT_LOG_COLLECTION = "zk-payroll-audit-logs";
 
@@ -30,7 +31,18 @@ export async function OPTIONS(request: NextRequest) {
 export async function GET(request: NextRequest, { params }: RouteContext) {
   try {
     const { searchParams } = new URL(request.url);
-    const filters: { [key: string]: string } = {};
+    // #1037: reject malformed paging before anything is fetched.
+    const pagination = parseAuditHistoryPagination(searchParams);
+    if (!pagination.ok) {
+      return withCors(
+        errorResponse("INVALID_PAGINATION", pagination.message, 400),
+        request,
+      );
+    }
+    const filters: { [key: string]: string } = {
+      page: String(pagination.page),
+      pageSize: String(pagination.pageSize),
+    };
 
     searchParams.forEach((value, key) => {
       if (['action', 'admin', 'from', 'to', 'targetType'].includes(key)) {
