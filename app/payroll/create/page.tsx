@@ -7,6 +7,11 @@ import BatchReferenceInput from "@/components/features/payroll/BatchReferenceInp
 import { normalizeAssetSymbol } from "@/lib/assets/normalizeAssetSymbol";
 import { validateBatchReferenceWithDuplicateCheck } from "@/lib/validation/batchReference";
 import DraftDescriptionInput from "@/components/payroll/DraftDescriptionInput";
+import {
+  AssetDecimalPrecisionFeedback,
+  getAssetDecimalPrecisionInputProps,
+} from "@/components/payroll/AssetDecimalPrecisionFeedback";
+import { validateStellarAmountPrecision } from "@/lib/payroll/assetDecimalPrecision";
 import { validateDraftDescription } from "@/lib/validation/draftDescription";
 import { MOCK_PAYROLL_RUNS } from "@/lib/api/mockData";
 import { Coins, Shield, UserCheck, AlertTriangle, RotateCcw } from "lucide-react";
@@ -343,6 +348,17 @@ export default function PayrollCreatePage() {
       recordRetryDecision("invalid_adjustment_limit", true, limitResult.message, batchRef);
       return;
     }
+    // #1144: the limit must also fit the asset's decimal precision. The
+    // asset is valid at this point, so precision is always available here.
+    const limitPrecision = validateStellarAmountPrecision(adjustmentLimit, assetResult.normalized, {
+      allowZero: true,
+    });
+    if (limitPrecision.blocking) {
+      setError(limitPrecision.message);
+      setSubmitted(null);
+      recordRetryDecision("invalid_adjustment_limit", true, limitPrecision.message, batchRef);
+      return;
+    }
     setAdjustmentLimitError(null);
     setError(null);
     // Privacy-safe: only normalized asset + batch reference (opaque ID) — no amounts
@@ -361,6 +377,19 @@ export default function PayrollCreatePage() {
   };
 
   const result = normalizeAssetSymbol(assetRaw);
+  // #1144: inline decimal precision feedback for the adjustment limit. Until
+  // a valid asset is entered, precision is reported as unavailable.
+  const adjustmentLimitPrecision = useMemo(
+    () =>
+      validateStellarAmountPrecision(adjustmentLimit, result.isValid ? result.normalized : "", {
+        allowZero: true,
+      }),
+    [adjustmentLimit, result.isValid, result.normalized],
+  );
+  const adjustmentLimitPrecisionProps = getAssetDecimalPrecisionInputProps(
+    adjustmentLimitPrecision,
+    "adjustment-limit-precision",
+  );
   const batchValidation = useMemo(
     () => validateBatchReferenceWithDuplicateCheck(batchRef, KNOWN_BATCH_REFERENCES),
     [batchRef],
@@ -469,8 +498,13 @@ export default function PayrollCreatePage() {
                 setAdjustmentLimitError(null);
               }}
               placeholder="e.g. 1000"
-              aria-invalid={adjustmentLimitError ? true : undefined}
-              aria-describedby={adjustmentLimitError ? "adjustment-limit-error" : undefined}
+              aria-invalid={
+                adjustmentLimitError ? true : adjustmentLimitPrecisionProps["aria-invalid"]
+              }
+              aria-describedby={[
+                adjustmentLimitError ? "adjustment-limit-error" : "adjustment-limit-hint",
+                adjustmentLimitPrecisionProps["aria-describedby"],
+              ].join(" ")}
               className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
             {adjustmentLimitError ? (
@@ -478,10 +512,14 @@ export default function PayrollCreatePage() {
                 {adjustmentLimitError}
               </p>
             ) : (
-              <p className="text-xs text-gray-500">
+              <p id="adjustment-limit-hint" className="text-xs text-gray-500">
                 Maximum amount that can be adjusted after submission. Leave empty to disallow adjustments.
               </p>
             )}
+            <AssetDecimalPrecisionFeedback
+              id="adjustment-limit-precision"
+              result={adjustmentLimitPrecision}
+            />
           </div>
 
           <div className="rounded-lg bg-gray-50 border p-3 text-xs text-gray-600">

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Asset Decimal Precision Feedback (#1144)**: The post-submission adjustment limit on `/payroll/create` now shows inline decimal precision feedback.
+  - Component `components/payroll/AssetDecimalPrecisionFeedback.tsx` renders a polite live region with an icon, a text label and the privacy-safe message; `getAssetDecimalPrecisionInputProps` wires `aria-describedby` and `aria-invalid` on the input.
+  - Unavailable precision (no valid asset yet) is shown as a warning; limits with too many decimals or above the network maximum block submission.
+  - Tests in `__tests__/components/payroll/AssetDecimalPrecisionFeedback.test.tsx`.
 - **Asset Decimal Precision Validation (#1143)**: Payroll amounts can be checked against the decimals their asset settles with before submission.
   - Pure module `lib/payroll/assetDecimalPrecision.ts` (`validateAssetDecimalPrecision`, `validateStellarAmountPrecision`, `resolveAssetDecimals`). Results are `valid`, `empty`, `invalid_format`, `negative`, `zero`, `too_many_decimals`, `exceeds_maximum` (signed 64-bit stroops) or `precision_unavailable` when asset decimals are missing or invalid.
   - Exact string and `bigint` arithmetic; messages never contain the amount.

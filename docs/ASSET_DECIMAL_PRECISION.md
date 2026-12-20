@@ -2,7 +2,7 @@
 
 Checks payroll amounts against the number of decimal places their asset can settle, before anything is submitted. Every Stellar asset, native XLM and issued assets alike, settles with 7 decimal places (1 stroop = 0.0000001), and the network stores amounts as a signed 64-bit count of stroops. An amount with more decimals than that cannot be paid as entered.
 
-Issues: #1143 (validation)
+Issues: #1143 (validation), #1144 (display)
 
 ## Where it lives
 
@@ -10,7 +10,9 @@ Issues: #1143 (validation)
 | --- | --- |
 | Validation, asset decimals resolution, maximum amount | `lib/payroll/assetDecimalPrecision.ts` |
 | Stellar decimals constant (shared with rounding tooltips) | `lib/payroll/multiAsset.ts` (`STELLAR_ASSET_DECIMALS`) |
-| Tests | `__tests__/lib/payroll/assetDecimalPrecision.test.ts` |
+| Inline feedback component | `components/payroll/AssetDecimalPrecisionFeedback.tsx` |
+| Wired into | `app/payroll/create/page.tsx` (post-submission adjustment limit) |
+| Tests | `__tests__/lib/payroll/assetDecimalPrecision.test.ts`, `__tests__/components/payroll/AssetDecimalPrecisionFeedback.test.tsx` |
 
 ## API
 
@@ -50,3 +52,27 @@ Amounts are parsed as strings and converted to `bigint` base units. Floats are n
 - Messages never contain the amount. They mention only the asset code, the supported number of decimals, and how many decimal places the amount has.
 - Asset codes are echoed only when they are plain codes (1–12 letters or digits). Anything else, such as an issuer address or an email pasted into the field, is replaced with "this asset".
 - `baseUnits` is returned for valid amounts so callers can submit the exact value. It is not part of any message.
+
+## Displaying feedback
+
+`AssetDecimalPrecisionFeedback` renders a result next to an amount field. It shows an icon and a text label ("Precision OK", "Too many decimal places", "Precision unavailable", ...) followed by the message, so status never depends on colour alone.
+
+```tsx
+const precision = useMemo(
+  () => validateStellarAmountPrecision(amount, assetCode),
+  [amount, assetCode],
+);
+const inputProps = getAssetDecimalPrecisionInputProps(precision, "amount-precision");
+
+<input id="amount" value={amount} {...inputProps} />
+<AssetDecimalPrecisionFeedback id="amount-precision" result={precision} />
+```
+
+Accessibility:
+
+- The feedback element is always in the DOM as a polite live region (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`), so changes are announced while the operator types. It stays empty while the amount is empty, unless `hideWhenEmpty={false}`.
+- `getAssetDecimalPrecisionInputProps` points the input's `aria-describedby` at the feedback and sets `aria-invalid` only for error severities. Unavailable precision is a warning about the asset, not about what was typed, so it does not mark the field invalid.
+
+### Create payroll batch
+
+On `/payroll/create`, the post-submission adjustment limit shows this feedback with `allowZero` on (an empty or zero limit means no adjustments). Before a valid asset symbol is entered, the feedback reports that precision is unavailable. On submit, a limit that is blocked by the precision check (too many decimals, above the maximum, or an exponent such as `1e5`) stops the submission with the same message, and the retry policy log records `invalid_adjustment_limit`.
