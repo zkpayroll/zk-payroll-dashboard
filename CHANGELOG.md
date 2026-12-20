@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Asset Decimal Precision Validation (#1143)**: Payroll amounts can be checked against the decimals their asset settles with before submission.
+  - Pure module `lib/payroll/assetDecimalPrecision.ts` (`validateAssetDecimalPrecision`, `validateStellarAmountPrecision`, `resolveAssetDecimals`). Results are `valid`, `empty`, `invalid_format`, `negative`, `zero`, `too_many_decimals`, `exceeds_maximum` (signed 64-bit stroops) or `precision_unavailable` when asset decimals are missing or invalid.
+  - Exact string and `bigint` arithmetic; messages never contain the amount.
+  - Feature notes in `docs/ASSET_DECIMAL_PRECISION.md`; tests in `__tests__/lib/payroll/assetDecimalPrecision.test.ts`.
 - **Payroll Period Boundary Recovery Flow (#884)**: Improved recovery flow for invalid, inverted, or conflicting payroll period boundaries (settlement windows).
   - Pure decision logic `lib/payroll/periodBoundaryRecovery.ts` evaluating boundary recovery proposals, calculating the next non-overlapping window, and applying recovery mutations with zero exposure of employee or salary figures.
   - Domain types `types/periodBoundary.ts` defining recovery plans, statuses, and action models re-exported via `types/index.ts`.
