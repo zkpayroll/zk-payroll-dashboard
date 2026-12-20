@@ -241,3 +241,7 @@ Payroll cancellation functionality is strictly protected by role-based capabilit
 - [Freighter wallet docs](https://docs.freighter.app/)
 - [Stellar Expert Testnet explorer](https://testnet.stellarexpert.com/)
 
+
+## Failed payout retries
+
+See [Payout Retry Eligibility](./PAYOUT_RETRY_ELIGIBILITY.md) for when the recovery center allows a retry.
