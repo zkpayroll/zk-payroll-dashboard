@@ -25,6 +25,12 @@ export interface BeneficiaryChangesViewProps {
   defaultCurrentAddress?: string;
 }
 
+const CONFIRMATION_STEPS: { step: VerificationStepType; label: string }[] = [
+  { step: "contributor_confirmation", label: "Contributor confirmation" },
+  { step: "two_factor_auth", label: "Two-factor check" },
+  { step: "dual_operator_signoff", label: "Second operator approval" },
+];
+
 const DEFAULT_CURRENT_ADDRESS = "GBUQWP3BOUZX34ULNQG23RQ6F4BVWCIYU2IAMRU5MPJUJJZI7DNVMD56";
 
 export function BeneficiaryChangesView({
@@ -205,6 +211,21 @@ export function BeneficiaryChangesView({
                       </p>
                     </div>
                   </div>
+
+                  <ul
+                    aria-label="Recipient change confirmations"
+                    data-testid={`confirmation-status-${req.id}`}
+                    className="mb-3 space-y-1 text-xs"
+                  >
+                    {CONFIRMATION_STEPS.map(({ step, label }) => {
+                      const done = req.completedSteps.includes(step);
+                      return (
+                        <li key={step} className={done ? "text-green-700" : "text-gray-600"}>
+                          {label}: <span className="font-semibold">{done ? "Confirmed" : "Pending"}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
 
                   <BeneficiaryChangeGuidance request={req} context={context} />
 
