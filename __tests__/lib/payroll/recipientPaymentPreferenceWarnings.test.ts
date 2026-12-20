@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   validateRecipientPaymentPreference,
+  validateRecipientPaymentPreferenceStatus,
   validateRecipientPaymentPreferences,
   filterPreferencesWithWarnings,
   getCriticalPreferenceWarnings,
+  summarizeRecipientPaymentPreferenceStatuses,
   type RecipientPaymentPreference,
 } from "@/lib/payroll/recipientPaymentPreferenceWarnings";
 
@@ -460,6 +462,184 @@ describe("recipientPaymentPreferenceWarnings", () => {
         // Should use label, not the full ID
         expect(warning.message).not.toContain("CABC123");
       });
+    });
+  });
+
+  describe("recipient payment preference status validation", () => {
+    const FIXED_NOW = Date.parse("2026-12-18T18:00:00.000Z");
+
+    it("resolves active status when explicit status and verification flags are valid", () => {
+      const result = validateRecipientPaymentPreferenceStatus(
+        {
+          id: "recipient-status-1",
+          label: "Alice",
+          status: "active",
+          preferredAsset: "USDC",
+          fallbackAsset: "XLM",
+          isVerified: true,
+          isActive: true,
+          verifiedAt: "2026-12-18T17:00:00.000Z",
+          settlementSchedule: "standard",
+        },
+        "USDC",
+        FIXED_NOW,
+      );
+
+      expect(result.status).toBe("active");
+      expect(result.isValid).toBe(true);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("rejects suspended and revoked preference statuses", () => {
+      const suspended = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-2",
+        label: "Bob",
+        status: "suspended",
+        preferredAsset: "USDC",
+      });
+      expect(suspended.status).toBe("suspended");
+      expect(suspended.isValid).toBe(false);
+      expect(suspended.warnings.some((w) => w.code === "INVALID_PREFERENCE_STATUS")).toBe(true);
+
+      const revoked = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-3",
+        label: "Carol",
+        status: "revoked",
+        preferredAsset: "USDC",
+      });
+      expect(revoked.status).toBe("revoked");
+      expect(revoked.isValid).toBe(false);
+      expect(revoked.warnings.some((w) => w.code === "INVALID_PREFERENCE_STATUS")).toBe(true);
+    });
+
+    it("rejects unrecognized status strings and conflicting active flags", () => {
+      const unknownStatus = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-4",
+        label: "Dan",
+        status: "archived_unknown",
+        preferredAsset: "USDC",
+      });
+      expect(unknownStatus.status).toBe("invalid");
+      expect(unknownStatus.isValid).toBe(false);
+      expect(unknownStatus.warnings.some((w) => w.code === "INVALID_PREFERENCE_STATUS")).toBe(true);
+
+      const conflicting = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-5",
+        label: "Erin",
+        status: "active",
+        preferredAsset: "USDC",
+        isVerified: false,
+      });
+      expect(conflicting.status).toBe("invalid");
+      expect(conflicting.isValid).toBe(false);
+      expect(conflicting.warnings.some((w) => w.code === "INVALID_PREFERENCE_STATUS")).toBe(true);
+    });
+
+    it("errors when active preference has missing or blank preferredAsset", () => {
+      const missingAsset = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-6",
+        label: "Frank",
+        status: "active",
+      });
+      expect(missingAsset.status).toBe("invalid");
+      expect(missingAsset.isValid).toBe(false);
+      expect(missingAsset.warnings.some((w) => w.code === "MISSING_PREFERRED_ASSET")).toBe(true);
+
+      const blankAsset = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-7",
+        label: "Grace",
+        preferredAsset: "   ",
+      });
+      expect(blankAsset.status).toBe("invalid");
+      expect(blankAsset.isValid).toBe(false);
+      expect(blankAsset.warnings.some((w) => w.code === "MISSING_PREFERRED_ASSET")).toBe(true);
+    });
+
+    it("warns when fallback asset matches primary preferred asset", () => {
+      const duplicateFallback = validateRecipientPaymentPreferenceStatus({
+        id: "recipient-status-8",
+        label: "Heidi",
+        preferredAsset: "USDC",
+        fallbackAsset: "usdc",
+        isVerified: true,
+        isActive: true,
+      });
+
+      expect(duplicateFallback.isValid).toBe(true);
+      expect(duplicateFallback.warnings.some((w) => w.code === "DUPLICATE_FALLBACK_ASSET")).toBe(true);
+    });
+
+    it("rejects malformed or future verification timestamps and unknown schedules", () => {
+      const futureVerifiedAt = validateRecipientPaymentPreferenceStatus(
+        {
+          id: "recipient-status-9",
+          label: "Ivan",
+          preferredAsset: "USDC",
+          isVerified: true,
+          isActive: true,
+          verifiedAt: "2026-12-18T19:00:00.000Z",
+          settlementSchedule: "invalid_schedule" as unknown as "standard",
+        },
+        "USDC",
+        FIXED_NOW,
+      );
+
+      expect(futureVerifiedAt.status).toBe("invalid");
+      expect(futureVerifiedAt.isValid).toBe(false);
+      expect(futureVerifiedAt.warnings.map((w) => w.code)).toContain("INVALID_VERIFICATION_TIMESTAMP");
+      expect(futureVerifiedAt.warnings.map((w) => w.code)).toContain("INVALID_SETTLEMENT_SCHEDULE");
+    });
+
+    it("handles null or missing id preference records safely", () => {
+      const malformed = validateRecipientPaymentPreferenceStatus(
+        { id: "   " },
+        "USDC",
+        FIXED_NOW,
+      );
+
+      expect(malformed.status).toBe("invalid");
+      expect(malformed.isValid).toBe(false);
+      expect(malformed.warnings[0]?.code).toBe("INVALID_PREFERENCE_INPUT");
+    });
+
+    it("summarizes validation statuses without leaking sensitive metadata", () => {
+      const validations = validateRecipientPaymentPreferences(
+        [
+          {
+            id: "r1",
+            label: "Alice",
+            status: "active",
+            preferredAsset: "USDC",
+            fallbackAsset: "XLM",
+            isVerified: true,
+            isActive: true,
+          },
+          {
+            id: "r2",
+            label: "Bob",
+            status: "pending_verification",
+            preferredAsset: "USDC",
+          },
+          {
+            id: "r3",
+            label: "Carol",
+            status: "revoked",
+            preferredAsset: "USDC",
+          },
+        ],
+        "USDC",
+        FIXED_NOW,
+      );
+
+      const summary = summarizeRecipientPaymentPreferenceStatuses(validations);
+      expect(summary.total).toBe(3);
+      expect(summary.validCount).toBe(1);
+      expect(summary.warningCount).toBe(1);
+      expect(summary.blockedCount).toBe(1);
+      expect(summary.byStatus.active).toBe(1);
+      expect(summary.byStatus.pending_verification).toBe(1);
+      expect(summary.byStatus.revoked).toBe(1);
+      expect(summary.summaryMessage).toContain("1 recipient payment preference blocked");
     });
   });
 });
