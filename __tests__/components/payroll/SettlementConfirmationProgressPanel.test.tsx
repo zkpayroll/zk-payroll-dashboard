@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { SettlementConfirmationProgressPanel } from "@/components/payroll/SettlementConfirmationProgressPanel";
 
@@ -419,6 +419,34 @@ describe("SettlementConfirmationProgressPanel", () => {
         ),
       ).toBeInTheDocument();
       expect(screen.getByText(/unknown-batch/)).toBeInTheDocument();
+    });
+  });
+
+  describe("callbacks and stage updates", () => {
+    it("invokes onProgressChange when stage is evaluated and updates", () => {
+      const onProgressChange = vi.fn();
+
+      const { rerender } = render(
+        <SettlementConfirmationProgressPanel
+          input={{ batchId: "batch_cb", currentStage: "submitted", now: NOW }}
+          onProgressChange={onProgressChange}
+        />,
+      );
+
+      expect(onProgressChange).toHaveBeenCalledWith("submitted");
+
+      rerender(
+        <SettlementConfirmationProgressPanel
+          input={{
+            batchId: "batch_cb",
+            currentStage: "reconciliation_complete",
+            now: NOW,
+          }}
+          onProgressChange={onProgressChange}
+        />,
+      );
+
+      expect(onProgressChange).toHaveBeenLastCalledWith("reconciliation_complete");
     });
   });
 });
