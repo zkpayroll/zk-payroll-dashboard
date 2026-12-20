@@ -273,6 +273,25 @@ describe("buildAdjustmentPreviewResult", () => {
       expect(serialized).not.toContain(amendment.employeeId);
     });
 
+    it.each([
+      ["a full hash", "ab".repeat(32)],
+      ["a secret seed", "S" + "A".repeat(55)],
+      ["an amount", "98765.43 USDC"],
+    ])("drops %s used as an identifier instead of echoing it", (_name, leak) => {
+      const result = buildAdjustmentPreviewResult({
+        amendment: base({ id: leak, employeeReference: leak, period: leak, asset: { code: leak } }),
+      });
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(leak);
+      expect(result.amendmentId).toBe("unknown");
+      expect(result.assetCode).toBe("—");
+      // A dropped reference or period is reported as missing rather than silently shown.
+      expect(result.findings.map((f) => f.code)).toEqual(
+        expect.arrayContaining(["MISSING_EMPLOYEE_REFERENCE", "MISSING_PERIOD"]),
+      );
+      expect(result.status).toBe("blocked");
+    });
+
     it("does not log while building a preview", () => {
       const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m));
       buildAdjustmentPreviewResult({ amendment: base({ isStale: true }) });

@@ -104,6 +104,18 @@ export const MAX_PREVIEW_FINDINGS = 50;
 export const MAX_PREVIEW_TEXT_LENGTH = 300;
 export const MAX_PREVIEW_IDENTIFIER_LENGTH = 64;
 
+/** Values that look like secrets or raw amounts. Shared with the validator so the two agree. */
+export const SENSITIVE_VALUE_PATTERNS: readonly RegExp[] = [
+  /\bS[A-Z2-7]{55}\b/, // Stellar secret seed
+  /\b(?:0x)?[0-9a-fA-F]{40,}\b/, // full hash / key material
+  /\b\d[\d,]*(?:\.\d+)?\s?(?:USDC|EURC|XLM|USD|EUR)\b/i, // amount with an asset
+  /[$€£]\s?\d/, // currency symbol amount
+];
+
+export function looksSensitive(value: string): boolean {
+  return SENSITIVE_VALUE_PATTERNS.some((pattern) => pattern.test(value));
+}
+
 const SEVERITY_ORDER: Record<AdjustmentPreviewSeverity, number> = { error: 0, warning: 1, info: 2 };
 
 // ─── Findings ────────────────────────────────────────────────────────────────
@@ -196,6 +208,12 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Operator-controlled identifier, capped, and dropped entirely if it looks sensitive. */
+function identifier(value: unknown): string {
+  const trimmed = text(value);
+  return looksSensitive(trimmed) ? "" : cap(trimmed, MAX_PREVIEW_IDENTIFIER_LENGTH);
+}
+
 function cap(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
@@ -266,13 +284,13 @@ export function buildAdjustmentPreviewResult(input: AdjustmentPreviewInput): Adj
   const amendment = input?.amendment;
   if (!amendment || typeof amendment !== "object") return invalidInputResult();
 
-  const employeeReference = cap(text(amendment.employeeReference), MAX_PREVIEW_IDENTIFIER_LENGTH);
-  const period = cap(text(amendment.period), MAX_PREVIEW_IDENTIFIER_LENGTH);
+  const employeeReference = identifier(amendment.employeeReference);
+  const period = identifier(amendment.period);
   const previousCommitment = text(amendment.previousCommitment);
   const nextCommitment = text(amendment.nextCommitment);
   const previousVersion = safeVersion(amendment.previousVersion);
   const commitmentVersion = safeVersion(amendment.commitmentVersion);
-  const assetCode = cap(text(amendment.asset?.code), MAX_PREVIEW_IDENTIFIER_LENGTH);
+  const assetCode = identifier(amendment.asset?.code);
 
   const findings: AdjustmentPreviewFinding[] = [];
   const add = (code: AdjustmentPreviewFindingCode) => findings.push(finding(code));
@@ -327,7 +345,7 @@ export function buildAdjustmentPreviewResult(input: AdjustmentPreviewInput): Adj
   const status = deriveStatus(counts, escalation);
 
   return {
-    amendmentId: cap(text(amendment.id) || "unknown", MAX_PREVIEW_IDENTIFIER_LENGTH),
+    amendmentId: identifier(amendment.id) || "unknown",
     employeeReference: employeeReference || "Unknown employee",
     period: period || "—",
     assetCode: assetCode || "—",

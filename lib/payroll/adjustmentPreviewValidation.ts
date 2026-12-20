@@ -15,6 +15,7 @@ import {
   MAX_PREVIEW_FINDINGS,
   MAX_PREVIEW_IDENTIFIER_LENGTH,
   MAX_PREVIEW_TEXT_LENGTH,
+  looksSensitive,
   type AdjustmentPreviewResult,
 } from "@/lib/payroll/adjustmentPreviewResult";
 
@@ -32,14 +33,6 @@ const MAX_DEPTH = 6;
 /** Keys that must never appear anywhere in a preview, however nested. */
 const SENSITIVE_KEY =
   /salary|wage|amount|payout|memo|note|secret|seed|salt|witness|proof|private|ssn|password|token|issuer|requestedBy|employeeName|^name$/i;
-
-/** Values that look like secrets or raw amounts, wherever they appear. */
-const SENSITIVE_VALUE: RegExp[] = [
-  /\bS[A-Z2-7]{55}\b/, // Stellar secret seed
-  /\b(?:0x)?[0-9a-fA-F]{40,}\b/, // full hash / key material
-  /\b\d[\d,]*(?:\.\d+)?\s?(?:USDC|EURC|XLM|USD|EUR)\b/i, // amount with an asset
-  /[$€£]\s?\d/, // currency symbol amount
-];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -59,7 +52,7 @@ function scanForSensitiveData(value: unknown, path: string, errors: string[], de
     return;
   }
   if (typeof value === "string") {
-    if (SENSITIVE_VALUE.some((pattern) => pattern.test(value))) {
+    if (looksSensitive(value)) {
       errors.push(`${path} contains data that looks sensitive.`);
     }
     return;
