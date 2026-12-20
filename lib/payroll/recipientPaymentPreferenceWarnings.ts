@@ -61,7 +61,13 @@ export interface RecipientPaymentPreferenceValidation {
   validatedAt: string;
 }
 
-function privacySafeRecipientLabel(preference: RecipientPaymentPreference): string {
+/**
+ * Display label for a recipient that avoids sensitive-looking values: labels
+ * with `@` or `$`, long digit runs or over 64 characters are dropped, and ids
+ * that look like Stellar addresses or long opaque tokens fall back to
+ * "Recipient". Shared with `recipientPaymentPreferenceStatus.ts` (#1136).
+ */
+export function privacySafeRecipientLabel(preference: RecipientPaymentPreference): string {
   const label = preference.label?.trim();
   if (label && !/[@$]/.test(label) && !/\d{4,}/.test(label) && label.length <= 64) {
     return label;

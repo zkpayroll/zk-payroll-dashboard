@@ -5,6 +5,8 @@ import { InactiveEmployeeWarning } from "@/components/warnings/InactiveEmployeeW
 import { PayrollReviewFailureGuidance } from "@/components/payroll/PayrollReviewFailureGuidance";
 import { MOCK_PAYROLL_RUNS, MOCK_EMPLOYEES } from "@/lib/api/mockData";
 import { MOCK_DRAFT_REMOVED_EMPLOYEES } from "@/lib/payroll/removedEmployees";
+import { RecipientPaymentPreferenceStatusPanel } from "@/components/payroll/RecipientPaymentPreferenceStatus";
+import { MOCK_RECIPIENT_PAYMENT_PREFERENCES } from "@/lib/payroll/recipientPaymentPreferenceStatus";
 
 export default function PayrollReviewPage() {
   const pendingRun = MOCK_PAYROLL_RUNS.find(
@@ -41,6 +43,13 @@ export default function PayrollReviewPage() {
         <InactiveEmployeeWarning
           employees={MOCK_EMPLOYEES}
           employeeIds={reviewRun.employeeIds}
+        />
+
+        {/* #1136 — each recipient's payment preference status. Shows only
+            opaque recipient ids and static copy, never amounts or addresses. */}
+        <RecipientPaymentPreferenceStatusPanel
+          preferences={MOCK_RECIPIENT_PAYMENT_PREFERENCES}
+          companyDefaultAsset="USDC"
         />
 
         <PayloadInspector

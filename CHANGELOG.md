@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Recipient Payment Preference Status (#1136)**: The payroll review page shows each recipient's payment preference status.
+  - Pure derivation `lib/payroll/recipientPaymentPreferenceStatus.ts` builds on the #1077 warnings: `configured`, `unverified`, `inactive`, `missing`, `unsupported_asset` or `unavailable` (malformed or unloaded data), with a blocking flag and a list summary.
+  - Badge and panel `components/payroll/RecipientPaymentPreferenceStatus.tsx`, mounted on `app/payroll/review`. Static, privacy-safe copy; blocking recipients listed first.
+  - `privacySafeRecipientLabel` is now exported from `lib/payroll/recipientPaymentPreferenceWarnings.ts` so both modules share the label rules.
+  - Feature notes in `docs/RECIPIENT_PAYMENT_PREFERENCE_STATUS.md`; tests in `__tests__/lib/payroll/recipientPaymentPreferenceStatus.test.ts` and `__tests__/components/payroll/RecipientPaymentPreferenceStatus.test.tsx`.
 - **Settlement Confirmation Progress Documentation (#1141)**: Guide in `docs/SETTLEMENT_CONFIRMATION_PROGRESS.md` covering stages, stage resolution, timeline timestamps, timing, invalid and unavailable data, and privacy; TSDoc on the exported API in `lib/payroll/settlementConfirmationProgress.ts`.
   - Fixed: timeline exit times were taken from the wrong stage, and the current stage could show an exit time.
   - Fixed: an unrecognized stage or status silently showed "Awaiting submission" and told the operator to submit. It now reports progress as unavailable (`stageRecognized: false`, warning severity) and says not to resubmit.
