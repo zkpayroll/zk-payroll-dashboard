@@ -5,14 +5,15 @@
  * dashboard must surface warnings to prevent misconfiguration, unintended
  * asset disbursements, or operational errors.
  *
- * This module validates payment preferences and generates contextual warnings:
- * - Preferred asset/token mismatches with company defaults
- * - Inactive or unverified payment methods
- * - Missing fallback preferences
- * - Non-standard settlement schedules
+ * This module validates payment preference status and generates contextual warnings:
+ * - Preferred asset/token mismatches with company defaults (`ASSET_MISMATCH`, info)
+ * - Unverified payment preferences (`UNVERIFIED_PREFERENCE`, warning)
+ * - Inactive payment preferences (`INACTIVE_PREFERENCE`, error — sets `isValid: false`)
+ * - Missing fallback preferences (`MISSING_FALLBACK`, info)
+ * - Non-standard settlement schedules (`NON_STANDARD_SCHEDULE`, info)
  *
- * Privacy: warnings use only recipient labels and preference metadata, never
- * amounts, salary data, or wallet contents.
+ * Privacy: warnings sanitize recipient labels and identifiers (`privacySafeRecipientLabel`)
+ * so emails, amounts, long keys, and wallet contents are never exposed.
  */
 
 export interface RecipientPaymentPreference {
@@ -75,10 +76,11 @@ function privacySafeRecipientLabel(preference: RecipientPaymentPreference): stri
 
 /**
  * Validates a recipient's payment preferences and surfaces contextual warnings.
+ * Returns `isValid: false` when any warning has `level: "error"` (e.g. `INACTIVE_PREFERENCE`).
  *
  * @param preference The recipient's payment preference configuration.
  * @param companyDefaultAsset The company's default or primary asset for comparison.
- * @returns Validation result with warnings.
+ * @returns Validation result with warnings and an ISO `validatedAt` timestamp.
  */
 export function validateRecipientPaymentPreference(
   preference: RecipientPaymentPreference,
