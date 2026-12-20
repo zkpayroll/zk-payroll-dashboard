@@ -508,4 +508,214 @@ describe("settlementConfirmationProgress (#1059)", () => {
       }
     });
   });
+
+  describe("#1141 — stage timeline timestamps", () => {
+    it("exits each stage when the next stage is entered", () => {
+      const submittedAt = NOW - 4 * ONE_MINUTE;
+      const confirmedAt = NOW - 3 * ONE_MINUTE;
+      const reconciliationStartedAt = NOW - 2 * ONE_MINUTE;
+      const reconciliationCompletedAt = NOW - ONE_MINUTE;
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_timeline",
+        currentStage: "reconciliation_complete",
+        submittedAt,
+        confirmedAt,
+        reconciliationStartedAt,
+        reconciliationCompletedAt,
+        now: NOW,
+      });
+      const byStage = Object.fromEntries(result.stages.map((e) => [e.stage, e]));
+
+      expect(byStage.pending_submission.exitedAt).toBe(submittedAt);
+      expect(byStage.submitted.enteredAt).toBe(submittedAt);
+      // in_flight has no timestamp, so submitted has no known exit.
+      expect(byStage.submitted.exitedAt).toBeUndefined();
+      expect(byStage.in_flight.enteredAt).toBeUndefined();
+      expect(byStage.in_flight.exitedAt).toBe(confirmedAt);
+      expect(byStage.confirmed_on_chain.enteredAt).toBe(confirmedAt);
+      expect(byStage.confirmed_on_chain.exitedAt).toBe(reconciliationStartedAt);
+      expect(byStage.reconciling.enteredAt).toBe(reconciliationStartedAt);
+      expect(byStage.reconciling.exitedAt).toBe(reconciliationCompletedAt);
+      expect(byStage.reconciliation_complete.enteredAt).toBe(reconciliationCompletedAt);
+      expect(byStage.reconciliation_complete.exitedAt).toBeUndefined();
+    });
+
+    it("does not give the current stage an exit time from a later timestamp", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_timeline_current",
+        currentStage: "confirmed_on_chain",
+        confirmedAt: NOW - 30 * ONE_SECOND,
+        reconciliationStartedAt: NOW - 10 * ONE_SECOND,
+        now: NOW,
+      });
+      expect(result.stages[3]?.exitedAt).toBeUndefined();
+    });
+
+    it("leaves every stage unreached and untimed after a failure", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_failed_timeline",
+        currentStage: "failed",
+        submittedAt: NOW - ONE_MINUTE,
+        now: NOW,
+      });
+      expect(result.stages.every((e) => !e.reached && e.enteredAt === undefined)).toBe(true);
+      expect(result.progressPercent).toBe(0);
+    });
+  });
+
+  describe("#1141 — stage resolution and cancellation", () => {
+    it("matches stage names case-insensitively and with surrounding spaces", () => {
+      expect(
+        evaluateSettlementConfirmationProgress({ currentStage: "  Confirmed  ", now: NOW }).currentStage,
+      ).toBe("confirmed_on_chain");
+      expect(
+        evaluateSettlementConfirmationProgress({ currentStage: "PROCESSING", now: NOW }).currentStage,
+      ).toBe("in_flight");
+    });
+
+    it("lets explicit cancellation win over an inferred settled status", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_cancel_settled",
+        status: "settled",
+        isCancelled: true,
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("settlement_failed");
+    });
+
+    it("treats a cancelled status as failed instead of awaiting submission", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_status_cancelled",
+        status: "Cancelled",
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("settlement_failed");
+      expect(result.nextAction).not.toMatch(/Confirm Payroll Run/);
+    });
+
+    it("falls back to status when the stage name is unrecognized", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_bad_stage_good_status",
+        currentStage: "mystery",
+        status: "submitted",
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("submitted");
+      expect(result.stageRecognized).toBe(true);
+    });
+
+    it("reports nothing reported as recognized pending_submission", () => {
+      const result = evaluateSettlementConfirmationProgress({ batchId: "b", now: NOW });
+      expect(result.stageRecognized).toBe(true);
+      expect(result.nextAction).toMatch(/Confirm Payroll Run/);
+    });
+  });
+
+  describe("#1141 — unrecognized (unavailable) state", () => {
+    it.each([
+      [{ currentStage: "on_hold" }],
+      [{ status: "queued_somewhere" }],
+      [{ reconciliationStatus: "mismatched" }],
+    ])("warns and never asks to resubmit for %o", (partial) => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_unknown",
+        submittedAt: NOW - ONE_MINUTE,
+        now: NOW,
+        ...partial,
+      });
+      expect(result.stageRecognized).toBe(false);
+      expect(result.currentStage).toBe("pending_submission");
+      expect(result.severity).toBe("warning");
+      expect(result.summary).toBe("Settlement status unavailable.");
+      expect(result.currentStageMessage).toMatch(/not recognized/);
+      expect(result.nextAction).toMatch(/Do not resubmit/);
+      expect(result.nextAction).not.toMatch(/Confirm Payroll Run/);
+      expect(isSettlementConfirmationComplete(partial)).toBe(false);
+    });
+
+    it("does not echo the unrecognized value", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "paid Ada Okafor 8500 USDC",
+        now: NOW,
+      });
+      const text = JSON.stringify(result);
+      expect(text).not.toContain("Ada");
+      expect(text).not.toContain("8500");
+    });
+  });
+
+  describe("#1141 — payment count and timing boundaries", () => {
+    it("floors fractional counts before showing them", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "confirmed_on_chain",
+        paymentCount: 10.9,
+        confirmedPaymentCount: 9.5,
+        now: NOW,
+      });
+      expect(result.currentStageMessage).toContain("9 of 10 payments");
+    });
+
+    it("hides counts when more payments are confirmed than were submitted", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "confirmed_on_chain",
+        paymentCount: 3,
+        confirmedPaymentCount: 5,
+        now: NOW,
+      });
+      expect(result.currentStageMessage).not.toMatch(/of 3/);
+      expect(result.currentStageMessage).toBe(
+        "Settlement has achieved on-chain finality. All disbursements are recorded.",
+      );
+    });
+
+    it("hides counts when the confirmed count is invalid", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "confirmed_on_chain",
+        paymentCount: 4,
+        confirmedPaymentCount: -1,
+        now: NOW,
+      });
+      expect(result.currentStageMessage).not.toMatch(/-1/);
+    });
+
+    it("clamps elapsed time to zero when submission is in the future", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "submitted",
+        submittedAt: NOW + ONE_MINUTE,
+        now: NOW,
+      });
+      expect(result.elapsedSeconds).toBe(0);
+    });
+
+    it("reports zero remaining once the estimate has passed", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "submitted",
+        submittedAt: NOW - ONE_HOUR,
+        now: NOW,
+      });
+      expect(result.estimatedRemainingSeconds).toBe(0);
+    });
+
+    it("ignores negative and non-finite timestamps", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "reconciling",
+        submittedAt: -5,
+        confirmedAt: Number.NaN,
+        reconciliationStartedAt: Number.POSITIVE_INFINITY,
+        now: NOW,
+      });
+      expect(result.stages.every((e) => e.enteredAt === undefined)).toBe(true);
+      expect(result.lastUpdatedAt).toBe(NOW);
+    });
+  });
+
+  describe("#1141 — formatSettlementDuration rounding boundaries", () => {
+    it("rounds up once before splitting into minutes", () => {
+      expect(formatSettlementDuration(0.2)).toBe("1s");
+      expect(formatSettlementDuration(59.5)).toBe("1m");
+      expect(formatSettlementDuration(119.6)).toBe("2m");
+      expect(formatSettlementDuration(60.4)).toBe("1m 1s");
+      expect(formatSettlementDuration(3600)).toBe("60m");
+    });
+  });
 });

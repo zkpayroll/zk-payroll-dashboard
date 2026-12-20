@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import {
   Clock,
   CheckCircle2,
@@ -21,7 +22,10 @@ export interface SettlementConfirmationProgressPanelProps {
   input?: SettlementConfirmationProgressInput;
   /** Optional CSS class for styling. */
   className?: string;
-  /** Optional callback when progress completes or fails. */
+  /**
+   * Called with the current stage after the first render and again whenever
+   * the evaluated stage changes. Not called on re-renders with the same stage.
+   */
   onProgressChange?: (stage: SettlementConfirmationStage) => void;
 }
 
@@ -124,6 +128,12 @@ const SEVERITY_STYLES: Record<
 /**
  * Displays settlement confirmation progress through discrete stages (#1059).
  * Never renders employee identities, salary amounts, or proof data.
+ *
+ * Failed settlements render as `role="alert"`, reconciled ones as
+ * `role="status"`, and everything else as a labelled region. When the
+ * reported stage is not recognized the panel shows a warning that progress is
+ * unavailable and tells the operator not to resubmit.
+ * See docs/SETTLEMENT_CONFIRMATION_PROGRESS.md.
  */
 export function SettlementConfirmationProgressPanel({
   input,
@@ -131,6 +141,16 @@ export function SettlementConfirmationProgressPanel({
   onProgressChange,
 }: SettlementConfirmationProgressPanelProps) {
   const progress = evaluateSettlementConfirmationProgress(input);
+  const currentStage = progress.currentStage;
+
+  // The callback was declared but never invoked; report stage changes once.
+  const lastReportedStage = useRef<SettlementConfirmationStage | null>(null);
+  useEffect(() => {
+    if (!onProgressChange || lastReportedStage.current === currentStage) return;
+    lastReportedStage.current = currentStage;
+    onProgressChange(currentStage);
+  }, [currentStage, onProgressChange]);
+
   const severityStyle = SEVERITY_STYLES[progress.severity];
   const role =
     progress.severity === "error"
@@ -144,6 +164,7 @@ export function SettlementConfirmationProgressPanel({
       role={role}
       data-testid="settlement-confirmation-progress-panel"
       data-stage={progress.currentStage}
+      data-stage-recognized={progress.stageRecognized ? "true" : "false"}
       data-severity={progress.severity}
       data-progress={progress.progressPercent}
       aria-labelledby="settlement-progress-heading"

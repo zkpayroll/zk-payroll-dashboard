@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Settlement Confirmation Progress Documentation (#1141)**: Guide in `docs/SETTLEMENT_CONFIRMATION_PROGRESS.md` covering stages, stage resolution, timeline timestamps, timing, invalid and unavailable data, and privacy; TSDoc on the exported API in `lib/payroll/settlementConfirmationProgress.ts`.
+  - Fixed: timeline exit times were taken from the wrong stage, and the current stage could show an exit time.
+  - Fixed: an unrecognized stage or status silently showed "Awaiting submission" and told the operator to submit. It now reports progress as unavailable (`stageRecognized: false`, warning severity) and says not to resubmit.
+  - Fixed: `isCancelled` was overridden by an inferred status, and `status: "cancelled"` was shown as awaiting submission.
+  - Fixed: payment counts in the confirmation message used unnormalized input; counts above the total are hidden.
+  - Fixed: negative elapsed time on clock skew, and `formatSettlementDuration` producing `60s` or `1m 60s`.
+  - Fixed: the panel never called `onProgressChange`.
+  - Added boundary and failure tests to both existing test files.
 - **Asset Decimal Precision Feedback (#1144)**: The post-submission adjustment limit on `/payroll/create` now shows inline decimal precision feedback.
   - Component `components/payroll/AssetDecimalPrecisionFeedback.tsx` renders a polite live region with an icon, a text label and the privacy-safe message; `getAssetDecimalPrecisionInputProps` wires `aria-describedby` and `aria-invalid` on the input.
   - Unavailable precision (no valid asset yet) is shown as a warning; limits with too many decimals or above the network maximum block submission.
