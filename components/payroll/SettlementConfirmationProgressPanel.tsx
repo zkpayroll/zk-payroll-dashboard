@@ -1,11 +1,11 @@
 "use client";
 
+import { useEffect } from "react";
 import {
   Clock,
   CheckCircle2,
   AlertCircle,
   Loader,
-  ArrowRight,
   XCircle,
 } from "lucide-react";
 import {
@@ -132,6 +132,10 @@ export function SettlementConfirmationProgressPanel({
 }: SettlementConfirmationProgressPanelProps) {
   const progress = evaluateSettlementConfirmationProgress(input);
   const severityStyle = SEVERITY_STYLES[progress.severity];
+
+  useEffect(() => {
+    onProgressChange?.(progress.currentStage);
+  }, [onProgressChange, progress.currentStage]);
   const role =
     progress.severity === "error"
       ? "alert"
@@ -279,7 +283,9 @@ export function SettlementConfirmationProgressPanel({
                                 ? "Reconciling"
                                 : entry.stage === "reconciliation_complete"
                                   ? "Complete"
-                                  : "Unknown"}
+                                  : entry.stage === "settlement_failed"
+                                    ? "Settlement failed"
+                                    : "Unknown"}
                     </span>
                     {entry.reached && entry.enteredAt && (
                       <span className="text-[10px] text-gray-500">

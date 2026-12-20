@@ -28,6 +28,8 @@ import {
   type PayoutBatchRetryEvaluationInput,
   RETRY_DECISION_OUTCOME_LABELS,
 } from "@/lib/payroll/payoutBatchRetryGuidance";
+import { SettlementConfirmationProgressPanel } from "@/components/payroll/SettlementConfirmationProgressPanel";
+import { buildSettlementConfirmationInputFromRun } from "@/lib/payroll/settlementConfirmationProgress";
 import type { PayrollRun } from "@/types";
 
 interface RetryDecisionLogEntry extends PayoutBatchRetryGuidance {
@@ -95,6 +97,18 @@ export default function PayrollDashboardPage() {
   >({});
 
   const runs = useMemo(() => MOCK_PAYROLL_RUNS, []);
+
+  const [selectedSettlementRunId, setSelectedSettlementRunId] = useState<string>(
+    () => runs.find((run) => run.status === "pending")?.id ?? runs[0]?.id ?? "",
+  );
+
+  const selectedSettlementRun = useMemo(() => {
+    return (
+      runs.find((run) => run.id === selectedSettlementRunId) ??
+      runs[0] ??
+      null
+    );
+  }, [runs, selectedSettlementRunId]);
 
   const recordRetryDecision = useCallback(
     (target: PayrollRun | string, attemptOverride?: number) => {
@@ -532,6 +546,15 @@ export default function PayrollDashboardPage() {
           </div>
         </div>
 
+        {/* Settlement Confirmation Progress */}
+        {selectedSettlementRun && (
+          <div data-testid="payroll-settlement-progress-section">
+            <SettlementConfirmationProgressPanel
+              input={buildSettlementConfirmationInputFromRun(selectedSettlementRun)}
+            />
+          </div>
+        )}
+
         {/* Recent Payroll Runs Overview */}
         <div className="bg-white rounded-lg shadow-sm border p-6 space-y-4">
           <div className="flex items-center justify-between">
@@ -593,6 +616,14 @@ export default function PayrollDashboardPage() {
                   View Details
                   <ArrowRight className="w-4 h-4" />
                 </Link>
+                <button
+                  type="button"
+                  data-testid={`inspect-settlement-progress-${run.id}`}
+                  onClick={() => setSelectedSettlementRunId(run.id)}
+                  className="ml-3 text-xs font-medium text-indigo-600 hover:text-indigo-800 underline"
+                >
+                  Track Progress
+                </button>
                 <button
                   type="button"
                   data-testid={`retry-decision-${run.id}`}

@@ -10,6 +10,8 @@
  * counts, and status flags are exposed.
  */
 
+import type { PayrollRun, PayrollTransaction } from "@/types/models";
+
 export type SettlementConfirmationStage =
   | "pending_submission"
   | "submitted"
@@ -412,7 +414,7 @@ export function evaluateSettlementConfirmationProgress(
   let currentStage: SettlementConfirmationStage = mapToStage(safeInput.currentStage);
 
   // Handle explicit cancellation
-  if (safeInput.isCancelled) {
+  if (safeInput.isCancelled || safeInput.status === "cancelled") {
     currentStage = "settlement_failed";
   }
 
@@ -426,7 +428,12 @@ export function evaluateSettlementConfirmationProgress(
       currentStage = "confirmed_on_chain";
     } else if (safeInput.status === "submitted") {
       currentStage = "submitted";
-    } else if (safeInput.status === "failed") {
+    } else if (safeInput.status === "failed" || safeInput.status === "cancelled") {
+      currentStage = "settlement_failed";
+    } else if (
+      safeInput.reconciliationStatus === "failed" ||
+      safeInput.reconciliationStatus === "mismatched"
+    ) {
       currentStage = "settlement_failed";
     } else if (
       safeInput.status === "reconciling" ||
@@ -439,10 +446,14 @@ export function evaluateSettlementConfirmationProgress(
   }
 
   const paymentCount = normalizeNonNegativeInt(safeInput.paymentCount, 0);
-  const confirmedPaymentCount = normalizeNonNegativeInt(
+  const rawConfirmedPaymentCount = normalizeNonNegativeInt(
     safeInput.confirmedPaymentCount,
     0,
   );
+  const confirmedPaymentCount =
+    paymentCount > 0
+      ? Math.min(rawConfirmedPaymentCount, paymentCount)
+      : rawConfirmedPaymentCount;
 
   const severity = getSeverity(currentStage);
   const progressPercent = calculateProgressPercent(currentStage);
@@ -456,12 +467,16 @@ export function evaluateSettlementConfirmationProgress(
   const stages = buildProgressEntries(currentStage, timestamps);
 
   const stageInfo = STAGE_LABELS[currentStage];
-  const currentStageMessage = buildCurrentStageMessage(currentStage, safeInput);
+  const currentStageMessage = buildCurrentStageMessage(currentStage, {
+    ...safeInput,
+    paymentCount,
+    confirmedPaymentCount,
+  });
   const nextAction = buildNextAction(currentStage);
 
   // Calculate elapsed and estimated remaining time
   const submissionTime = submittedAt ?? now;
-  const elapsedSeconds = Math.floor((now - submissionTime) / 1_000);
+  const elapsedSeconds = Math.max(0, Math.floor((now - submissionTime) / 1_000));
 
   let estimatedRemainingSeconds: number | null = null;
   if (!stageInfo.isTerminal && stageInfo.estimatedDurationSeconds !== null) {
@@ -539,4 +554,106 @@ export function formatSettlementDuration(seconds: number): string {
     return `${minutes}m`;
   }
   return `${minutes}m ${remSeconds}s`;
+}
+
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value?.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/**
+ * Derives privacy-safe settlement confirmation progress input from a payroll run
+ * or transaction record without exposing employee identities, salaries, or proofs.
+ */
+export function buildSettlementConfirmationInputFromRun(
+  run: Pick<
+    PayrollRun | PayrollTransaction,
+    | "id"
+    | "status"
+    | "employeeCount"
+    | "proof"
+    | "txHash"
+    | "createdAt"
+    | "timestamp"
+    | "reconciliationStatus"
+    | "reconciliationDetails"
+  > & {
+    executedAt?: string | null;
+    transactionHash?: string | null;
+  },
+  now?: number,
+): SettlementConfirmationProgressInput {
+  const txHash = run.transactionHash ?? run.txHash ?? null;
+  const submittedAt =
+    parseTimestampMs(run.createdAt) ?? parseTimestampMs(run.timestamp);
+  const confirmedAt =
+    run.status === "verified"
+      ? parseTimestampMs(run.executedAt) ?? parseTimestampMs(run.timestamp)
+      : null;
+  const reconciliationCompletedAt = parseTimestampMs(
+    run.reconciliationDetails?.lastReconciliedAt,
+  );
+
+  let currentStage: SettlementConfirmationStage = "pending_submission";
+  if (run.status === "cancelled" || run.status === "failed") {
+    currentStage = "settlement_failed";
+  } else if (run.status === "verified") {
+    if (
+      run.reconciliationStatus === "matched" ||
+      run.reconciliationStatus === "manually_reviewed" ||
+      run.reconciliationStatus === "complete"
+    ) {
+      currentStage = "reconciliation_complete";
+    } else if (
+      run.reconciliationStatus === "mismatched" ||
+      run.reconciliationStatus === "failed"
+    ) {
+      currentStage = "settlement_failed";
+    } else if (
+      run.reconciliationStatus === "pending" ||
+      run.reconciliationStatus === "partial"
+    ) {
+      currentStage = "reconciling";
+    } else {
+      currentStage = "confirmed_on_chain";
+    }
+  } else if (run.status === "pending" || run.status === "paused") {
+    if (txHash) {
+      currentStage = "in_flight";
+    } else if (run.proof) {
+      currentStage = "submitted";
+    } else {
+      currentStage = "pending_submission";
+    }
+  }
+
+  const processedCount = run.reconciliationDetails?.processedCount;
+  const confirmedPaymentCount =
+    typeof processedCount === "number" && Number.isFinite(processedCount)
+      ? processedCount
+      : run.status === "verified"
+        ? run.employeeCount
+        : 0;
+
+  return {
+    batchId: run.id,
+    currentStage,
+    status: run.status,
+    submittedAt,
+    confirmedAt,
+    reconciliationStartedAt:
+      currentStage === "reconciling" || currentStage === "reconciliation_complete"
+        ? confirmedAt ?? submittedAt
+        : null,
+    reconciliationCompletedAt:
+      currentStage === "reconciliation_complete"
+        ? reconciliationCompletedAt ?? confirmedAt
+        : null,
+    reconciliationStatus: run.reconciliationStatus ?? null,
+    paymentCount: run.employeeCount,
+    confirmedPaymentCount,
+    isCancelled: run.status === "cancelled",
+    now,
+  };
 }
