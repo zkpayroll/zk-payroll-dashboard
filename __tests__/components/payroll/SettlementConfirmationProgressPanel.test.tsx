@@ -440,7 +440,7 @@ describe("SettlementConfirmationProgressPanel", () => {
       expect(screen.queryByText(/on_hold/)).not.toBeInTheDocument();
     });
 
-    it("calls onProgressChange once per stage", () => {
+    it("calls onProgressChange once per stage, including terminal stages", () => {
       const onProgressChange = vi.fn();
       const { rerender } = render(
         <SettlementConfirmationProgressPanel

@@ -5,8 +5,8 @@ import { InactiveEmployeeWarning } from "@/components/warnings/InactiveEmployeeW
 import { PayrollReviewFailureGuidance } from "@/components/payroll/PayrollReviewFailureGuidance";
 import { MOCK_PAYROLL_RUNS, MOCK_EMPLOYEES } from "@/lib/api/mockData";
 import { MOCK_DRAFT_REMOVED_EMPLOYEES } from "@/lib/payroll/removedEmployees";
-import { RecipientPaymentPreferenceStatusPanel } from "@/components/payroll/RecipientPaymentPreferenceStatus";
-import { MOCK_RECIPIENT_PAYMENT_PREFERENCES } from "@/lib/payroll/recipientPaymentPreferenceStatus";
+import { RecipientPaymentPreferenceStatusPanel } from "@/components/payroll/RecipientPaymentPreferenceStatusPanel";
+import { MOCK_RECIPIENT_PAYMENT_PREFERENCES } from "@/lib/payroll/recipientPaymentPreferenceWarnings";
 
 export default function PayrollReviewPage() {
   const pendingRun = MOCK_PAYROLL_RUNS.find(
@@ -45,8 +45,9 @@ export default function PayrollReviewPage() {
           employeeIds={reviewRun.employeeIds}
         />
 
-        {/* #1136 — each recipient's payment preference status. Shows only
-            opaque recipient ids and static copy, never amounts or addresses. */}
+        {/* #1136 — each recipient's payment preference status. The demo
+            preferences carry only opaque employee ids (no names), and the
+            panel never shows amounts or wallet addresses. */}
         <RecipientPaymentPreferenceStatusPanel
           preferences={MOCK_RECIPIENT_PAYMENT_PREFERENCES}
           companyDefaultAsset="USDC"

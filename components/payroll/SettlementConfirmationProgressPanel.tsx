@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader,
-  ArrowRight,
   XCircle,
 } from "lucide-react";
 import {
@@ -143,7 +142,7 @@ export function SettlementConfirmationProgressPanel({
   const progress = evaluateSettlementConfirmationProgress(input);
   const currentStage = progress.currentStage;
 
-  // The callback was declared but never invoked; report stage changes once.
+  // Report each stage once, even when the callback identity changes between renders.
   const lastReportedStage = useRef<SettlementConfirmationStage | null>(null);
   useEffect(() => {
     if (!onProgressChange || lastReportedStage.current === currentStage) return;
@@ -152,6 +151,7 @@ export function SettlementConfirmationProgressPanel({
   }, [currentStage, onProgressChange]);
 
   const severityStyle = SEVERITY_STYLES[progress.severity];
+
   const role =
     progress.severity === "error"
       ? "alert"
@@ -300,7 +300,9 @@ export function SettlementConfirmationProgressPanel({
                                 ? "Reconciling"
                                 : entry.stage === "reconciliation_complete"
                                   ? "Complete"
-                                  : "Unknown"}
+                                  : entry.stage === "settlement_failed"
+                                    ? "Settlement failed"
+                                    : "Unknown"}
                     </span>
                     {entry.reached && entry.enteredAt && (
                       <span className="text-[10px] text-gray-500">

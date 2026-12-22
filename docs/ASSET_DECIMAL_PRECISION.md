@@ -2,27 +2,33 @@
 
 Checks payroll amounts against the number of decimal places their asset can settle, before anything is submitted. Every Stellar asset, native XLM and issued assets alike, settles with 7 decimal places (1 stroop = 0.0000001), and the network stores amounts as a signed 64-bit count of stroops. An amount with more decimals than that cannot be paid as entered.
 
-Issues: #1143 (validation), #1144 (display)
+Issues: #667 and #544 (rounding feedback), #1143 (validation), #1144 (display)
 
 ## Where it lives
 
 | Concern | Location |
 | --- | --- |
-| Validation, asset decimals resolution, maximum amount | `lib/payroll/assetDecimalPrecision.ts` |
+| Validation, rounding feedback, asset decimals resolution, maximum amount | `lib/assets/assetDecimalPrecisionValidation.ts` |
 | Stellar decimals constant (shared with rounding tooltips) | `lib/payroll/multiAsset.ts` (`STELLAR_ASSET_DECIMALS`) |
 | Inline feedback component | `components/payroll/AssetDecimalPrecisionFeedback.tsx` |
 | Wired into | `app/payroll/create/page.tsx` (post-submission adjustment limit) |
-| Tests | `__tests__/lib/payroll/assetDecimalPrecision.test.ts`, `__tests__/components/payroll/AssetDecimalPrecisionFeedback.test.tsx` |
+| Tests | `__tests__/asset-decimal-precision-validation.test.ts`, `__tests__/components/payroll/AssetDecimalPrecisionFeedback.test.tsx` |
 
 ## API
 
+The module has two entry points that share one exact decimal parser (`numberToPlainDecimal`):
+
 | Function | Use |
 | --- | --- |
+| `validateAssetAmountPrecision(amount, assetCode)` | Describe how a computed numeric amount will be rounded to 7 decimals, with the rounding impact. |
+| `validateAssetBatchPrecision(amounts, assetCode)` | The same for a batch, with the total rounding dust and whether drift exceeds half a stroop per payment. |
 | `validateAssetDecimalPrecision(amount, decimals, options)` | Check an amount against decimals taken from asset metadata. |
 | `validateStellarAmountPrecision(amount, assetCode, options)` | Check an amount for a Stellar asset known only by its code (7 decimals for any valid code). |
 | `resolveAssetDecimals(raw)` | Read untrusted decimals metadata. Returns `{ available: false, reason }` instead of guessing. |
 | `getStellarAssetDecimals(assetCode)` | `7` for a valid Stellar asset code, `null` otherwise. |
 | `formatMaxAssetAmount(decimals)` | Largest amount the network can hold at that precision, e.g. `922337203685.4775807`. |
+
+The rest of this page covers `validateAssetDecimalPrecision` and `validateStellarAmountPrecision`, which check an amount an operator typed.
 
 `options.allowZero` accepts exactly zero. It is off by default because payroll payments must be positive. Limits such as the post-submission adjustment cap turn it on.
 
@@ -45,7 +51,7 @@ Trailing zeros after the decimal point are not significant: `1.50000000` passes 
 
 ## Exact arithmetic
 
-Amounts are parsed as strings and converted to `bigint` base units. Floats are never used for the check, so `0.1 + 0.2` (which is `0.30000000000000004` as a JavaScript number) is reported as having too many decimals, and the 19-digit maximum is compared exactly. Numbers passed in are accepted only when `String(value)` is a plain decimal; exponent forms such as `1e21` and `1e-7` are rejected rather than re-rounded.
+Amounts are parsed as strings and converted to `bigint` base units. Floats are never used for the check, so `0.1 + 0.2` (which is `0.30000000000000004` as a JavaScript number) is reported as having too many decimals, and the 19-digit maximum is compared exactly. Numbers passed in are expanded exactly from their shortest representation by `numberToPlainDecimal`, so `1e-7` is checked as `0.0000001` and `1e21` as a 22-digit whole number; nothing is re-rounded. Typed strings in exponent form (`1e5`) are still rejected as invalid format. `validateAssetAmountPrecision` counts decimals with the same helper, so an amount such as `0.00000001` (printed by JavaScript as `1e-8`) is correctly reported as having 8 decimals.
 
 ## Privacy
 

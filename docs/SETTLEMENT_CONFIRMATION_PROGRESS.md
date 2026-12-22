@@ -9,10 +9,12 @@ Issues: #1059 (feature), #1141 (documentation and fixes)
 | Concern | Location |
 | --- | --- |
 | Stage resolution, timeline, timing, messages | `lib/payroll/settlementConfirmationProgress.ts` |
+| Input from a payroll run or transaction | `buildSettlementConfirmationInputFromRun` in the same module |
 | Panel | `components/payroll/SettlementConfirmationProgressPanel.tsx` |
-| Tests | `__tests__/lib/payroll/settlementConfirmationProgress.test.ts`, `__tests__/components/payroll/SettlementConfirmationProgressPanel.test.tsx` |
+| Mounted on | `app/payroll/page.tsx`, `app/payroll/[id]/page.tsx`, `components/features/transactions/TransactionDetailDrawer.tsx` |
+| Tests | `__tests__/lib/payroll/settlementConfirmationProgress.test.ts`, `__tests__/components/payroll/SettlementConfirmationProgressPanel.test.tsx`, `__tests__/settlement-confirmation-progress-dashboard.test.tsx` |
 
-The panel is not mounted on a page yet. Pass it the settlement state from the store or API as `input`.
+`buildSettlementConfirmationInputFromRun(run, now?)` maps a `PayrollRun` or `PayrollTransaction` to panel input using only its id, status, employee count, proof and transaction-hash presence, timestamps and reconciliation status. A verified run becomes `confirmed_on_chain`, `reconciling`, `reconciliation_complete` or `settlement_failed` depending on its reconciliation status; a pending or paused run becomes `in_flight` with a transaction hash, `submitted` with a proof, and `pending_submission` otherwise; failed and cancelled runs become `settlement_failed`.
 
 ## Stages
 
@@ -31,8 +33,8 @@ The panel is not mounted on a page yet. Pass it the settlement state from the st
 ## How the stage is resolved
 
 1. `currentStage`, matched case-insensitively with surrounding spaces ignored. Aliases: `pending`, `processing`, `confirmed`, `finalized`, `settled`, `reconciliation_pending`, `reconciliation_matched`, `failed`.
-2. If the stage is missing or not recognized: `status` (`settled`, `submitted`, `failed`, `cancelled`, `reconciling`, `pending`), then `reconciliationStatus` (`pending` → reconciling, `matched` → complete).
-3. `isCancelled: true` always forces `settlement_failed`, even when the status says settled.
+2. If the stage is missing or not recognized: `status` (`settled`, `submitted`, `failed`, `cancelled`, `reconciling`, `pending`), then `reconciliationStatus` (`failed` or `mismatched` → failed, `pending` → reconciling, `matched` → complete).
+3. `isCancelled: true` or a `status` of `cancelled` (any case) always forces `settlement_failed`, even over an explicit stage or a settled status.
 4. With nothing reported at all, the stage is `pending_submission`.
 
 ## Timeline timestamps
@@ -63,10 +65,11 @@ A stage that hasn't been reached never shows a time, and the current stage never
 | Batch id missing, empty, over 64 characters or containing anything other than letters, digits, `.`, `_`, `:`, `-` | Shown as `unknown-batch` |
 | Negative or non-finite timestamp | Ignored |
 | Negative, non-finite or fractional payment count | Negative and non-finite become 0; fractions are floored |
-| Confirmed count of 0, or above the payment count | Counts are left out of the message |
-| Stage, status or reconciliation status reported but not recognized (including `reconciliationStatus: "mismatched"` with no stage) | **Progress unavailable**: severity `warning`, `stageRecognized: false`, summary "Settlement status unavailable." The next step says to refresh the status and **not** to resubmit, because the run may already be on-chain. The unrecognized value is never echoed. |
+| Confirmed count above the payment count | Clamped to the payment count |
+| Confirmed count of 0 | Counts are left out of the message |
+| Stage, status or reconciliation status reported but not recognized | **Progress unavailable**: severity `warning`, `stageRecognized: false`, summary "Settlement status unavailable." The next step says to refresh the status and **not** to resubmit, because the run may already be on-chain. The unrecognized value is never echoed. |
 
-The panel renders a failed settlement as `role="alert"`, a reconciled one as `role="status"`, and every other state as a region labelled by its heading. The progress bar exposes `aria-valuenow`, `aria-valuemin` and `aria-valuemax`. `onProgressChange` is called after the first render and whenever the evaluated stage changes.
+The panel renders a failed settlement as `role="alert"`, a reconciled one as `role="status"`, and every other state as a region labelled by its heading. The progress bar exposes `aria-valuenow`, `aria-valuemin` and `aria-valuemax`. `onProgressChange` is called after the first render and once each time the evaluated stage changes, not on re-renders with the same stage.
 
 ## Privacy
 

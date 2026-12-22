@@ -2,51 +2,55 @@
 
 Shows reviewers, for each recipient in a payroll run, whether their payment preference lets them be paid as configured. Display only: it does not change preferences or block execution by itself.
 
-Issues: #1077 (warnings), #1136 (status display)
+Issues: #1077 (warnings), #1135 (status validation), #1136 (status display)
 
 ## Where it lives
 
 | Concern | Location |
 | --- | --- |
-| Per-preference warnings (fallback, schedule, asset mismatch, ...) | `lib/payroll/recipientPaymentPreferenceWarnings.ts` |
-| Status derivation, list summary, demo data | `lib/payroll/recipientPaymentPreferenceStatus.ts` |
-| Badge and panel | `components/payroll/RecipientPaymentPreferenceStatus.tsx` |
+| Validation, evaluated status, warnings, summary, demo data | `lib/payroll/recipientPaymentPreferenceWarnings.ts` |
+| Panel | `components/payroll/RecipientPaymentPreferenceStatusPanel.tsx` |
 | Mounted on | `app/payroll/review/page.tsx` (demo preferences, company default `USDC`) |
-| Tests | `__tests__/lib/payroll/recipientPaymentPreferenceStatus.test.ts`, `__tests__/components/payroll/RecipientPaymentPreferenceStatus.test.tsx` |
+| Tests | `__tests__/lib/payroll/recipientPaymentPreferenceWarnings.test.ts`, `__tests__/components/payroll/RecipientPaymentPreferenceStatusPanel.test.tsx` |
 
 ## Statuses
 
-The first matching row wins.
+`validateRecipientPaymentPreference` returns an evaluated `status`, `isValid` (false when any warning is an error) and the warnings. The first matching row wins.
 
-| Status | Badge | When | Tone | Blocks payment |
-| --- | --- | --- | --- | --- |
-| `unavailable` | Unavailable | The record is not an object, has no id, or a field has the wrong type or an unknown settlement schedule | neutral | Yes |
-| `missing` | Not set | No preferred asset | warning with a company default asset, error without one | Only when there is no company default |
-| `inactive` | Inactive | `isActive` is `false` | error | Yes |
-| `unsupported_asset` | Unsupported asset | Preferred asset is not in `SUPPORTED_PAYROLL_ASSETS` | error | Yes |
-| `unverified` | Unverified | `isVerified` is not `true` (false or not recorded) | warning | No |
-| `configured` | Configured | Active, verified, supported asset | success | No |
+| Status | Badge | When | Blocks payment |
+| --- | --- | --- | --- |
+| `invalid` | Invalid | Missing id, unrecognized `status`, a structural error (blank or missing preferred asset on an active preference, unsupported preferred asset, invalid or future `verifiedAt`, unknown settlement schedule), or `status: "active"` that contradicts `isActive`/`isVerified` | Yes |
+| `suspended`, `revoked` | Suspended, Revoked | Explicit status | Yes |
+| `inactive` | Inactive | `status: "inactive"` or `isActive: false` | Yes |
+| `pending_verification` | Pending verification | `status: "pending_verification"` or `isVerified: false` | No, shown as a warning |
+| `active` | Active | None of the above | No |
 
-`isVerified` has to be `true` to count: the dashboard does not claim a verification it has no record of. `isActive` counts as active unless it is `false`, matching the warnings module.
+Informational warnings (`MISSING_FALLBACK`, `NON_STANDARD_SCHEDULE`, `ASSET_MISMATCH`) and the `DUPLICATE_FALLBACK_ASSET` warning do not change the status.
 
-Informational warnings from `validateRecipientPaymentPreference` (`MISSING_FALLBACK`, `NON_STANDARD_SCHEDULE`, `ASSET_MISMATCH`) do not change the status. They are kept as `notes` codes and shown as small static labels under the recipient.
+### Supported assets (#1136)
+
+A preferred asset that is not in `SUPPORTED_PAYROLL_ASSETS` (`lib/assets/supportedAssets.ts`) cannot be disbursed. It adds an `UNSUPPORTED_PREFERRED_ASSET` error and the status becomes `invalid`. Codes are compared after trimming and upper-casing. The message lists the supported assets and does not repeat the code that was entered.
+
+## Summary
+
+`summarizeRecipientPaymentPreferenceStatuses` counts recipients by status and into `validCount`, `warningCount` (valid, with at least one warning-level finding) and `blockedCount` (not valid), and builds the summary line.
 
 ## Panel
 
-`RecipientPaymentPreferenceStatusPanel` takes the raw `preferences` and an optional `companyDefaultAsset`.
+`RecipientPaymentPreferenceStatusPanel` takes either pre-computed `validations`, or raw `preferences` plus an optional `companyDefaultAsset`.
 
-| Situation | Summary line | Role |
-| --- | --- | --- |
-| Preferences not loaded (`null`, `undefined` or not an array) | "Payment preferences could not be loaded. Reload the page before approving this payroll run." | `alert` |
-| Empty list | "No recipients to check." | `status` |
-| Any blocking recipient | "N of M recipients need attention before they can be paid." | `alert` |
-| Only warnings | "All M recipients can be paid; N have warnings." | `status` |
-| All configured | "All M recipients have a configured payment preference." | `status` |
+| Situation | Panel |
+| --- | --- |
+| `preferences={null}` (could not be loaded) | `role="alert"`, "Recipient payment preferences could not be loaded. Reload the page before approving this payroll run." No ready count. |
+| `preferences` omitted or empty | "No recipient payment preferences to validate." |
+| Any blocked recipient | `role="alert"` with the blocked count |
+| Only warnings | `role="status"` with the warning count |
+| All valid | `role="status"`, "All N recipient payment preferences are valid." |
 
-Blocking recipients are listed first. Each row shows the recipient label, the status message, a next step when there is one, notes, and a badge with an icon and text so status never depends on colour alone.
+Only recipients with findings are listed, blocked ones first. Each shows a status badge with a text label and every finding with its next step. The heading id comes from `useId`, so several panels on one page stay distinct.
 
 ## Privacy
 
-- Status messages and next steps are static copy. They never include the recipient label, id, wallet address, amount, or the preferred asset that was entered; an unsupported asset is described by listing the supported ones.
-- The row label uses `privacySafeRecipientLabel` from the warnings module: labels containing `@`, `$`, long digit runs or over 64 characters, and ids that look like Stellar addresses or long tokens, are shown as "Recipient". Pass opaque labels (the review page uses employee ids) rather than names.
-- Malformed records are shown as "Recipient" with the unavailable status; none of their fields are rendered.
+- Messages use `privacySafeRecipientLabel`: labels containing `@`, `$`, long digit runs or over 64 characters, and ids that look like Stellar addresses or long tokens, are shown as "Recipient". Pass opaque labels (the review page uses employee ids) rather than names.
+- Asset codes are repeated only when they look like plain codes; anything else is shown as "configured asset". An unsupported preferred asset is never repeated.
+- No amounts, balances or wallet addresses are read or rendered.

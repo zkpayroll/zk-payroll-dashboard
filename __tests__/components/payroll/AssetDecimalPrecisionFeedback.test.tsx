@@ -7,7 +7,7 @@ import {
 import {
   validateAssetDecimalPrecision,
   validateStellarAmountPrecision,
-} from "@/lib/payroll/assetDecimalPrecision";
+} from "@/lib/assets/assetDecimalPrecisionValidation";
 import PayrollCreatePage from "@/app/payroll/create/page";
 import { useCompanyWarningsStore } from "@/stores/companyWarnings";
 

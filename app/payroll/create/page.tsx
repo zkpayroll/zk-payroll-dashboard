@@ -11,7 +11,7 @@ import {
   AssetDecimalPrecisionFeedback,
   getAssetDecimalPrecisionInputProps,
 } from "@/components/payroll/AssetDecimalPrecisionFeedback";
-import { validateStellarAmountPrecision } from "@/lib/payroll/assetDecimalPrecision";
+import { validateStellarAmountPrecision } from "@/lib/assets/assetDecimalPrecisionValidation";
 import { validateDraftDescription } from "@/lib/validation/draftDescription";
 import { MOCK_PAYROLL_RUNS } from "@/lib/api/mockData";
 import { Coins, Shield, UserCheck, AlertTriangle, RotateCcw } from "lucide-react";

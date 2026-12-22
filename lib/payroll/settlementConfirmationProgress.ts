@@ -17,6 +17,8 @@
  * Operator and developer guide: docs/SETTLEMENT_CONFIRMATION_PROGRESS.md (#1141).
  */
 
+import type { PayrollRun, PayrollTransaction } from "@/types/models";
+
 export type SettlementConfirmationStage =
   | "pending_submission"
   | "submitted"
@@ -262,6 +264,9 @@ function inferStageFromStatus(
   if (s === "settled" || s === "confirmed_on_chain") return "confirmed_on_chain";
   if (s === "submitted") return "submitted";
   if (s === "failed" || s === "cancelled") return "settlement_failed";
+  // A failed or mismatched reconciliation means the settlement did not
+  // finish cleanly; it is reported as failed so a retry path is offered.
+  if (r === "failed" || r === "mismatched") return "settlement_failed";
   if (s === "reconciling" || r === "pending") return "reconciling";
   if (r === "matched") return "reconciliation_complete";
   if (s === "pending") return "pending_submission";
@@ -388,13 +393,9 @@ function buildCurrentStageMessage(
       return "Your settlement is in the network pool and being finalized. No confirmation yet.";
 
     case "confirmed_on_chain":
-      // Counts are already normalized to non-negative integers. A confirmed
-      // count above the payment count is inconsistent data, so neither is shown.
-      if (
-        counts.paymentCount > 0 &&
-        counts.confirmedPaymentCount > 0 &&
-        counts.confirmedPaymentCount <= counts.paymentCount
-      ) {
+      // Counts are already normalized to non-negative integers, and the
+      // confirmed count is clamped to the payment count.
+      if (counts.paymentCount > 0 && counts.confirmedPaymentCount > 0) {
         return `Settlement confirmed on-chain. ${counts.confirmedPaymentCount} of ${counts.paymentCount} payments finalized.`;
       }
       return "Settlement has achieved on-chain finality. All disbursements are recorded.";
@@ -496,16 +497,21 @@ export function evaluateSettlementConfirmationProgress(
 
   let currentStage: SettlementConfirmationStage = resolvedStage ?? "pending_submission";
 
-  // Explicit cancellation always wins, including over an inferred status.
-  if (safeInput.isCancelled === true) {
+  // Explicit cancellation always wins, including over a stage or an
+  // inferred status. A cancelled lifecycle status counts as cancellation.
+  if (safeInput.isCancelled === true || rawStatus.toLowerCase() === "cancelled") {
     currentStage = "settlement_failed";
   }
 
   const paymentCount = normalizeNonNegativeInt(safeInput.paymentCount, 0);
-  const confirmedPaymentCount = normalizeNonNegativeInt(
+  const rawConfirmedPaymentCount = normalizeNonNegativeInt(
     safeInput.confirmedPaymentCount,
     0,
   );
+  const confirmedPaymentCount =
+    paymentCount > 0
+      ? Math.min(rawConfirmedPaymentCount, paymentCount)
+      : rawConfirmedPaymentCount;
 
   const severity = getSeverity(currentStage);
   const progressPercent = calculateProgressPercent(currentStage);
@@ -623,4 +629,106 @@ export function formatSettlementDuration(seconds: number): string {
     return `${minutes}m`;
   }
   return `${minutes}m ${remSeconds}s`;
+}
+
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value?.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+/**
+ * Derives privacy-safe settlement confirmation progress input from a payroll run
+ * or transaction record without exposing employee identities, salaries, or proofs.
+ */
+export function buildSettlementConfirmationInputFromRun(
+  run: Pick<
+    PayrollRun | PayrollTransaction,
+    | "id"
+    | "status"
+    | "employeeCount"
+    | "proof"
+    | "txHash"
+    | "createdAt"
+    | "timestamp"
+    | "reconciliationStatus"
+    | "reconciliationDetails"
+  > & {
+    executedAt?: string | null;
+    transactionHash?: string | null;
+  },
+  now?: number,
+): SettlementConfirmationProgressInput {
+  const txHash = run.transactionHash ?? run.txHash ?? null;
+  const submittedAt =
+    parseTimestampMs(run.createdAt) ?? parseTimestampMs(run.timestamp);
+  const confirmedAt =
+    run.status === "verified"
+      ? parseTimestampMs(run.executedAt) ?? parseTimestampMs(run.timestamp)
+      : null;
+  const reconciliationCompletedAt = parseTimestampMs(
+    run.reconciliationDetails?.lastReconciliedAt,
+  );
+
+  let currentStage: SettlementConfirmationStage = "pending_submission";
+  if (run.status === "cancelled" || run.status === "failed") {
+    currentStage = "settlement_failed";
+  } else if (run.status === "verified") {
+    if (
+      run.reconciliationStatus === "matched" ||
+      run.reconciliationStatus === "manually_reviewed" ||
+      run.reconciliationStatus === "complete"
+    ) {
+      currentStage = "reconciliation_complete";
+    } else if (
+      run.reconciliationStatus === "mismatched" ||
+      run.reconciliationStatus === "failed"
+    ) {
+      currentStage = "settlement_failed";
+    } else if (
+      run.reconciliationStatus === "pending" ||
+      run.reconciliationStatus === "partial"
+    ) {
+      currentStage = "reconciling";
+    } else {
+      currentStage = "confirmed_on_chain";
+    }
+  } else if (run.status === "pending" || run.status === "paused") {
+    if (txHash) {
+      currentStage = "in_flight";
+    } else if (run.proof) {
+      currentStage = "submitted";
+    } else {
+      currentStage = "pending_submission";
+    }
+  }
+
+  const processedCount = run.reconciliationDetails?.processedCount;
+  const confirmedPaymentCount =
+    typeof processedCount === "number" && Number.isFinite(processedCount)
+      ? processedCount
+      : run.status === "verified"
+        ? run.employeeCount
+        : 0;
+
+  return {
+    batchId: run.id,
+    currentStage,
+    status: run.status,
+    submittedAt,
+    confirmedAt,
+    reconciliationStartedAt:
+      currentStage === "reconciling" || currentStage === "reconciliation_complete"
+        ? confirmedAt ?? submittedAt
+        : null,
+    reconciliationCompletedAt:
+      currentStage === "reconciliation_complete"
+        ? reconciliationCompletedAt ?? confirmedAt
+        : null,
+    reconciliationStatus: run.reconciliationStatus ?? null,
+    paymentCount: run.employeeCount,
+    confirmedPaymentCount,
+    isCancelled: run.status === "cancelled",
+    now,
+  };
 }

@@ -4,6 +4,8 @@ import DashboardLayout from "@/components/layout/DashboardLayout";
 import PayrollRunDetail, {
   findPayrollRun,
 } from "@/components/features/payroll/PayrollRunDetail";
+import { SettlementConfirmationProgressPanel } from "@/components/payroll/SettlementConfirmationProgressPanel";
+import { buildSettlementConfirmationInputFromRun } from "@/lib/payroll/settlementConfirmationProgress";
 import { MOCK_PROOF_REFERENCES } from "@/lib/api/mockData";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth/session";
 import type { UserRole } from "@/types";
@@ -66,6 +68,11 @@ async function PayrollRunPage({ params }: PayrollRunPageProps) {
         proofReference={MOCK_PROOF_REFERENCES[params.id] ?? null}
         userRole={userRole}
       />
+      <div className="mt-6">
+        <SettlementConfirmationProgressPanel
+          input={buildSettlementConfirmationInputFromRun(run)}
+        />
+      </div>
     </DashboardLayout>
   );
 }

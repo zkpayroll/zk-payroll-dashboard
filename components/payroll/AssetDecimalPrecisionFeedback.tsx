@@ -5,7 +5,7 @@ import type {
   AssetDecimalPrecisionResult,
   AssetDecimalPrecisionSeverity,
   AssetDecimalPrecisionStatus,
-} from "@/lib/payroll/assetDecimalPrecision";
+} from "@/lib/assets/assetDecimalPrecisionValidation";
 
 export interface AssetDecimalPrecisionFeedbackProps {
   /**
