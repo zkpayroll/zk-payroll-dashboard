@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Recipient Payment Preference Status (#1136)**: The payroll review page shows each recipient's payment preference status, using the status model and panel from #1135.
+  - `RecipientPaymentPreferenceStatusPanel` is mounted on `app/payroll/review` with demo preferences (`MOCK_RECIPIENT_PAYMENT_PREFERENCES`, opaque ids only).
+  - Preferred assets outside the supported payroll allowlist now raise an `UNSUPPORTED_PREFERRED_ASSET` error and an `invalid` status, without repeating the entered code.
+  - The panel shows an unavailable state when `preferences` is `null` (could not be loaded), lists blocked recipients first, and uses a unique heading id.
+  - Feature notes in `docs/RECIPIENT_PAYMENT_PREFERENCE_STATUS.md`; tests in `__tests__/lib/payroll/recipientPaymentPreferenceWarnings.test.ts` and `__tests__/components/payroll/RecipientPaymentPreferenceStatusPanel.test.tsx`.
+- **Settlement Confirmation Progress Documentation (#1141)**: Guide in `docs/SETTLEMENT_CONFIRMATION_PROGRESS.md` covering stages, stage resolution, timeline timestamps, timing, invalid and unavailable data, and privacy; TSDoc on the exported API in `lib/payroll/settlementConfirmationProgress.ts`.
+  - Fixed: timeline exit times were taken from the wrong stage, and the current stage could show an exit time.
+  - Fixed: an unrecognized stage or status silently showed "Awaiting submission" and told the operator to submit. It now reports progress as unavailable (`stageRecognized: false`, warning severity) and says not to resubmit.
+  - Fixed: `isCancelled` was overridden by an inferred status.
+  - Fixed: payment counts in the confirmation message used unnormalized input.
+  - Fixed: negative elapsed time on clock skew, and `formatSettlementDuration` producing `60s` or `1m 60s`.
+  - `onProgressChange` is reported once per stage change, not on every re-render.
+  - Added boundary and failure tests to both existing test files.
+- **Asset Decimal Precision Feedback (#1144)**: The post-submission adjustment limit on `/payroll/create` now shows inline decimal precision feedback.
+  - Component `components/payroll/AssetDecimalPrecisionFeedback.tsx` renders a polite live region with an icon, a text label and the privacy-safe message; `getAssetDecimalPrecisionInputProps` wires `aria-describedby` and `aria-invalid` on the input.
+  - Unavailable precision (no valid asset yet) is shown as a warning; limits with too many decimals or above the network maximum block submission.
+  - Tests in `__tests__/components/payroll/AssetDecimalPrecisionFeedback.test.tsx`.
+- **Asset Decimal Precision Validation (#1143)**: Payroll amounts can be checked against the decimals their asset settles with before submission.
+  - Added to `lib/assets/assetDecimalPrecisionValidation.ts` alongside the rounding feedback from #667/#544: `validateAssetDecimalPrecision`, `validateStellarAmountPrecision`, `resolveAssetDecimals`. Results are `valid`, `empty`, `invalid_format`, `negative`, `zero`, `too_many_decimals`, `exceeds_maximum` (signed 64-bit stroops) or `precision_unavailable` when asset decimals are missing or invalid.
+  - Exact string and `bigint` arithmetic; messages never contain the amount. Both validators share `numberToPlainDecimal`, which fixes `validateAssetAmountPrecision` counting `0.00000001` (printed as `1e-8`) as having no decimals.
+  - Feature notes in `docs/ASSET_DECIMAL_PRECISION.md`; tests in `__tests__/asset-decimal-precision-validation.test.ts`.
 - **Payroll Period Boundary Recovery Flow (#884)**: Improved recovery flow for invalid, inverted, or conflicting payroll period boundaries (settlement windows).
   - Pure decision logic `lib/payroll/periodBoundaryRecovery.ts` evaluating boundary recovery proposals, calculating the next non-overlapping window, and applying recovery mutations with zero exposure of employee or salary figures.
   - Domain types `types/periodBoundary.ts` defining recovery plans, statuses, and action models re-exported via `types/index.ts`.

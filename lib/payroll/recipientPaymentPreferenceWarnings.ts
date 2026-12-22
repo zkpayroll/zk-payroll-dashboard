@@ -1,5 +1,5 @@
 /**
- * Recipient payment preference status validation and warnings (#1077, #1135).
+ * Recipient payment preference status validation and warnings (#1077, #1135, #1136).
  *
  * Validates recipient payment preference status and configuration to prevent
  * misconfiguration, unintended asset disbursements, or operational errors.
@@ -15,6 +15,8 @@ export type RecipientPaymentPreferenceStatus =
   | "suspended"
   | "revoked"
   | "invalid";
+
+import { formatSupportedAssetsList, isSupportedAssetCode } from "@/lib/assets/supportedAssets";
 
 export interface RecipientPaymentPreference {
   /** Recipient identifier or address. */
@@ -41,6 +43,7 @@ export type PaymentPreferenceWarningCode =
   | "INVALID_PREFERENCE_INPUT"
   | "INVALID_PREFERENCE_STATUS"
   | "MISSING_PREFERRED_ASSET"
+  | "UNSUPPORTED_PREFERRED_ASSET"
   | "UNVERIFIED_PREFERENCE"
   | "INACTIVE_PREFERENCE"
   | "MISSING_FALLBACK"
@@ -264,6 +267,18 @@ export function validateRecipientPaymentPreference(
     });
   }
 
+  // #1136: a preferred asset outside the supported payroll allowlist cannot
+  // be disbursed. The entered code is not echoed; the supported list is.
+  if (rawPreferredAsset && !isSupportedAssetCode(rawPreferredAsset)) {
+    hasStructuralError = true;
+    warnings.push({
+      code: "UNSUPPORTED_PREFERRED_ASSET",
+      level: "error",
+      message: `${recipientLabel}'s preferred payout asset is not a supported payroll asset (${formatSupportedAssetsList()}).`,
+      suggestedAction: "Update the preference to a supported asset before running payroll.",
+    });
+  }
+
   if (rawPreferredAsset && preference.isVerified === false) {
     warnings.push({
       code: "UNVERIFIED_PREFERENCE",
@@ -484,3 +499,15 @@ export function summarizeRecipientPaymentPreferenceStatuses(
     summaryMessage,
   };
 }
+
+/**
+ * Demo preferences for the payroll review page (#1136), keyed by mock
+ * employee ids. No labels, so only the opaque ids can appear in messages.
+ */
+export const MOCK_RECIPIENT_PAYMENT_PREFERENCES: RecipientPaymentPreference[] = [
+  { id: "emp_001", preferredAsset: "USDC", isVerified: true, isActive: true, fallbackAsset: "XLM" },
+  { id: "emp_002", preferredAsset: "USDC", isVerified: false, isActive: true, fallbackAsset: "XLM" },
+  { id: "emp_003", preferredAsset: "EURC", isVerified: true, isActive: true, fallbackAsset: "USDC" },
+  { id: "emp_004", isActive: true },
+  { id: "emp_005", preferredAsset: "USDC", isVerified: true, isActive: false, fallbackAsset: "XLM" },
+];

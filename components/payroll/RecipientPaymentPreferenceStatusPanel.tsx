@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, ShieldAlert } from "lucide-react";
 import {
   summarizeRecipientPaymentPreferenceStatuses,
@@ -12,8 +13,12 @@ import {
 export interface RecipientPaymentPreferenceStatusPanelProps {
   /** Pre-validated recipient preference results, if already computed. */
   validations?: RecipientPaymentPreferenceValidation[];
-  /** Raw recipient payment preferences to validate when validations are not provided. */
-  preferences?: RecipientPaymentPreference[];
+  /**
+   * Raw recipient payment preferences to validate when validations are not
+   * provided. Pass `null` when they could not be loaded: the panel then shows
+   * an unavailable state instead of an empty, "all clear" list (#1136).
+   */
+  preferences?: RecipientPaymentPreference[] | null;
   /** Company default asset used for mismatch checks. */
   companyDefaultAsset?: string;
   className?: string;
@@ -38,8 +43,9 @@ const STATUS_BADGE_STYLES: Record<RecipientPaymentPreferenceStatus, string> = {
 };
 
 /**
- * Displays recipient payment preference status validation results (#1135).
- * Only renders privacy-safe operational status and guidance.
+ * Displays recipient payment preference status validation results (#1135,
+ * #1136). Recipients that block payment are listed before those with
+ * warnings. Only renders privacy-safe operational status and guidance.
  */
 export function RecipientPaymentPreferenceStatusPanel({
   validations,
@@ -47,12 +53,18 @@ export function RecipientPaymentPreferenceStatusPanel({
   companyDefaultAsset,
   className = "",
 }: RecipientPaymentPreferenceStatusPanelProps) {
+  const headingId = useId();
+  const unavailable = !validations && preferences === null;
   const results =
     validations ??
     validateRecipientPaymentPreferences(preferences ?? [], companyDefaultAsset);
   const summary = summarizeRecipientPaymentPreferenceStatuses(results);
+  // Blocked recipients first, then warnings; stable within each group.
+  const findings = results
+    .filter((entry) => entry.warnings.length > 0)
+    .sort((a, b) => Number(a.isValid) - Number(b.isValid));
 
-  const hasBlocked = summary.blockedCount > 0;
+  const hasBlocked = unavailable || summary.blockedCount > 0;
   const hasWarnings = summary.warningCount > 0;
 
   const containerStyle = hasBlocked
@@ -64,8 +76,9 @@ export function RecipientPaymentPreferenceStatusPanel({
   return (
     <section
       role={hasBlocked ? "alert" : "status"}
-      aria-labelledby="recipient-preference-status-heading"
+      aria-labelledby={headingId}
       data-testid="recipient-payment-preference-status-panel"
+      data-unavailable={unavailable ? "true" : undefined}
       data-blocked-count={summary.blockedCount}
       data-warning-count={summary.warningCount}
       className={`rounded-lg border p-4 space-y-3 ${containerStyle} ${className}`}
@@ -81,7 +94,7 @@ export function RecipientPaymentPreferenceStatusPanel({
           )}
           <div>
             <h2
-              id="recipient-preference-status-heading"
+              id={headingId}
               className="text-sm font-semibold text-gray-900"
             >
               Recipient Payment Preference Status
@@ -90,46 +103,48 @@ export function RecipientPaymentPreferenceStatusPanel({
               data-testid="recipient-preference-summary"
               className="mt-1 text-xs text-gray-700"
             >
-              {summary.summaryMessage}
+              {unavailable
+                ? "Recipient payment preferences could not be loaded. Reload the page before approving this payroll run."
+                : summary.summaryMessage}
             </p>
           </div>
         </div>
-        <span className="text-xs font-medium text-gray-600">
-          {summary.validCount}/{summary.total} ready
-        </span>
+        {!unavailable && (
+          <span className="text-xs font-medium text-gray-600">
+            {summary.validCount}/{summary.total} ready
+          </span>
+        )}
       </div>
 
-      {results.some((r) => r.warnings.length > 0) && (
+      {findings.length > 0 && (
         <ul className="space-y-2" aria-label="Payment preference validation findings">
-          {results
-            .filter((entry) => entry.warnings.length > 0)
-            .map((entry, idx) => {
-              const status: RecipientPaymentPreferenceStatus =
-                entry.status ?? (entry.isValid ? "active" : "invalid");
-              return (
-                <li
-                  key={`${entry.recipientId}-${idx}`}
-                  data-testid={`preference-validation-item-${idx}`}
-                  className="rounded-md border border-current/10 bg-white/80 p-3 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_BADGE_STYLES[status]}`}
-                    >
-                      {STATUS_LABELS[status]}
-                    </span>
+          {findings.map((entry, idx) => {
+            const status: RecipientPaymentPreferenceStatus =
+              entry.status ?? (entry.isValid ? "active" : "invalid");
+            return (
+              <li
+                key={`${entry.recipientId}-${idx}`}
+                data-testid={`preference-validation-item-${idx}`}
+                className="rounded-md border border-current/10 bg-white/80 p-3 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_BADGE_STYLES[status]}`}
+                  >
+                    {STATUS_LABELS[status]}
+                  </span>
+                </div>
+                {entry.warnings.map((warning) => (
+                  <div key={`${warning.code}-${warning.message}`} className="text-xs space-y-0.5">
+                    <p className="font-medium text-gray-900">{warning.message}</p>
+                    {warning.suggestedAction && (
+                      <p className="text-gray-600">{warning.suggestedAction}</p>
+                    )}
                   </div>
-                  {entry.warnings.map((warning) => (
-                    <div key={`${warning.code}-${warning.message}`} className="text-xs space-y-0.5">
-                      <p className="font-medium text-gray-900">{warning.message}</p>
-                      {warning.suggestedAction && (
-                        <p className="text-gray-600">{warning.suggestedAction}</p>
-                      )}
-                    </div>
-                  ))}
-                </li>
-              );
-            })}
+                ))}
+              </li>
+            );
+          })}
         </ul>
       )}
 

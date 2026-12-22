@@ -642,4 +642,39 @@ describe("recipientPaymentPreferenceWarnings", () => {
       expect(summary.summaryMessage).toContain("1 recipient payment preference blocked");
     });
   });
+
+  describe("unsupported preferred asset (#1136)", () => {
+    it("blocks a preferred asset outside the supported allowlist", () => {
+      const result = validateRecipientPaymentPreference({
+        id: "recipient-unsupported",
+        preferredAsset: "DOGE",
+        isVerified: true,
+        isActive: true,
+        fallbackAsset: "USDC",
+      });
+      const warning = result.warnings.find((w) => w.code === "UNSUPPORTED_PREFERRED_ASSET");
+      expect(warning?.level).toBe("error");
+      expect(warning?.message).toContain("USDC, XLM, EURC");
+      expect(warning?.message).not.toContain("DOGE");
+      expect(result.isValid).toBe(false);
+      expect(result.status).toBe("invalid");
+    });
+
+    it("accepts supported assets regardless of case and spacing", () => {
+      const result = validateRecipientPaymentPreference({
+        id: "recipient-supported",
+        preferredAsset: " eurc ",
+        isVerified: true,
+        isActive: true,
+        fallbackAsset: "USDC",
+      });
+      expect(result.warnings.some((w) => w.code === "UNSUPPORTED_PREFERRED_ASSET")).toBe(false);
+      expect(result.status).toBe("active");
+    });
+
+    it("does not check the allowlist when no preferred asset is set", () => {
+      const result = validateRecipientPaymentPreference({ id: "recipient-none" });
+      expect(result.warnings.some((w) => w.code === "UNSUPPORTED_PREFERRED_ASSET")).toBe(false);
+    });
+  });
 });

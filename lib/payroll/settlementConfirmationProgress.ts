@@ -4,10 +4,17 @@
  * Tracks the progression of settlement confirmation through discrete stages:
  * submission, network verification, on-chain finality, and reconciliation.
  *
+ * Stage order: pending_submission → submitted → in_flight →
+ * confirmed_on_chain → reconciling → reconciliation_complete. A failed or
+ * cancelled settlement moves to the terminal `settlement_failed` stage, where
+ * no stage is shown as reached.
+ *
  * Privacy guarantee:
  * Never inspects, logs, or echoes employee identities, salary amounts, wallet
  * addresses, or raw zero-knowledge proof payloads. Only stage names, timestamps,
  * counts, and status flags are exposed.
+ *
+ * Operator and developer guide: docs/SETTLEMENT_CONFIRMATION_PROGRESS.md (#1141).
  */
 
 import type { PayrollRun, PayrollTransaction } from "@/types/models";
@@ -34,6 +41,7 @@ export interface SettlementConfirmationStageInfo {
   estimatedDurationSeconds?: number | null;
 }
 
+/** One row of the progress timeline, in stage order. */
 export interface SettlementConfirmationProgressEntry {
   /** Stage identifier. */
   stage: SettlementConfirmationStage;
@@ -47,11 +55,19 @@ export interface SettlementConfirmationProgressEntry {
   status?: string | null;
 }
 
+/** Evaluated, display-ready progress. Safe to render and log. */
 export interface SettlementConfirmationProgress {
   /** Opaque payroll or settlement batch identifier. */
   batchId: string;
   /** Currently active stage. */
   currentStage: SettlementConfirmationStage;
+  /**
+   * False when a stage, status or reconciliation status was reported but
+   * none of it could be understood. `currentStage` then falls back to
+   * `pending_submission` for the timeline, while the message, next action and
+   * summary say that progress is unavailable and warn against resubmitting.
+   */
+  stageRecognized: boolean;
   /** Current severity level reflecting the state's urgency. */
   severity: SettlementConfirmationSeverity;
   /** Progress through all stages (stages before current are reached=true). */
@@ -72,6 +88,10 @@ export interface SettlementConfirmationProgress {
   estimatedRemainingSeconds?: number | null;
 }
 
+/**
+ * Raw settlement state from the API or store. Every field is optional and
+ * untrusted; see `evaluateSettlementConfirmationProgress` for normalization.
+ */
 export interface SettlementConfirmationProgressInput {
   /** Opaque payroll or settlement batch identifier. */
   batchId?: string | null;
@@ -193,9 +213,14 @@ function normalizeNonNegativeInt(value: number | undefined, fallback: number): n
   return Math.floor(value);
 }
 
-function mapToStage(input: string | null | undefined): SettlementConfirmationStage {
+/**
+ * Maps a stage or status name (case-insensitive, aliases allowed) to a stage.
+ * Returns null for missing or unrecognized names so the caller can tell
+ * "no data" and "data we don't understand" apart.
+ */
+function mapToStage(input: string | null | undefined): SettlementConfirmationStage | null {
   if (typeof input !== "string") {
-    return "pending_submission";
+    return null;
   }
 
   const normalized = input.trim().toLowerCase();
@@ -224,8 +249,28 @@ function mapToStage(input: string | null | undefined): SettlementConfirmationSta
     case "failed":
       return "settlement_failed";
     default:
-      return "pending_submission";
+      return null;
   }
+}
+
+/** Infers a stage from the lifecycle `status` and reconciliation outcome. */
+function inferStageFromStatus(
+  status: string | null | undefined,
+  reconciliationStatus: string | null | undefined,
+): SettlementConfirmationStage | null {
+  const s = typeof status === "string" ? status.trim().toLowerCase() : "";
+  const r =
+    typeof reconciliationStatus === "string" ? reconciliationStatus.trim().toLowerCase() : "";
+  if (s === "settled" || s === "confirmed_on_chain") return "confirmed_on_chain";
+  if (s === "submitted") return "submitted";
+  if (s === "failed" || s === "cancelled") return "settlement_failed";
+  // A failed or mismatched reconciliation means the settlement did not
+  // finish cleanly; it is reported as failed so a retry path is offered.
+  if (r === "failed" || r === "mismatched") return "settlement_failed";
+  if (s === "reconciling" || r === "pending") return "reconciling";
+  if (r === "matched") return "reconciliation_complete";
+  if (s === "pending") return "pending_submission";
+  return null;
 }
 
 function determineStagePriority(stage: SettlementConfirmationStage): number {
@@ -289,6 +334,16 @@ function buildProgressEntries(
 
   const isFailed = currentStage === "settlement_failed";
   const currentPriority = determineStagePriority(currentStage);
+  const enteredAtByStage: Record<SettlementConfirmationStage, number | null> = {
+    pending_submission: null,
+    submitted: timestamps.submittedAt,
+    // There is no separate "entered pool" timestamp in the input.
+    in_flight: null,
+    confirmed_on_chain: timestamps.confirmedAt,
+    reconciling: timestamps.reconciliationStartedAt,
+    reconciliation_complete: timestamps.reconciliationCompletedAt,
+    settlement_failed: null,
+  };
 
   return stageSequence.map((stage) => {
     const isReached = !isFailed && determineStagePriority(stage) <= currentPriority;
@@ -298,22 +353,16 @@ function buildProgressEntries(
     let status: string | null = null;
 
     if (isReached) {
-      if (stage === "submitted") enteredAt = timestamps.submittedAt;
-      else if (stage === "confirmed_on_chain") enteredAt = timestamps.confirmedAt;
-      else if (stage === "reconciling") enteredAt = timestamps.reconciliationStartedAt;
-      else if (stage === "reconciliation_complete")
-        enteredAt = timestamps.reconciliationCompletedAt;
+      enteredAt = enteredAtByStage[stage];
 
-      // Set exitedAt to the next stage's enteredAt if available
+      // A stage is exited when the next stage is entered. `in_flight` has no
+      // timestamp of its own, so `submitted` has no known exit time.
       const stageIdx = stageSequence.indexOf(stage);
       if (stageIdx < stageSequence.length - 1) {
         const nextStage = stageSequence[stageIdx + 1];
-        if (nextStage === "submitted") exitedAt = timestamps.submittedAt;
-        else if (nextStage === "in_flight") exitedAt = timestamps.confirmedAt;
-        else if (nextStage === "confirmed_on_chain")
-          exitedAt = timestamps.reconciliationStartedAt;
-        else if (nextStage === "reconciling")
-          exitedAt = timestamps.reconciliationCompletedAt;
+        if (determineStagePriority(nextStage) <= currentPriority) {
+          exitedAt = enteredAtByStage[nextStage];
+        }
       }
     }
 
@@ -329,7 +378,7 @@ function buildProgressEntries(
 
 function buildCurrentStageMessage(
   stage: SettlementConfirmationStage,
-  input: SettlementConfirmationProgressInput,
+  counts: { paymentCount: number; confirmedPaymentCount: number },
 ): string {
   const info = STAGE_LABELS[stage];
 
@@ -344,8 +393,10 @@ function buildCurrentStageMessage(
       return "Your settlement is in the network pool and being finalized. No confirmation yet.";
 
     case "confirmed_on_chain":
-      if (input.paymentCount && input.confirmedPaymentCount) {
-        return `Settlement confirmed on-chain. ${input.confirmedPaymentCount} of ${input.paymentCount} payments finalized.`;
+      // Counts are already normalized to non-negative integers, and the
+      // confirmed count is clamped to the payment count.
+      if (counts.paymentCount > 0 && counts.confirmedPaymentCount > 0) {
+        return `Settlement confirmed on-chain. ${counts.confirmedPaymentCount} of ${counts.paymentCount} payments finalized.`;
       }
       return "Settlement has achieved on-chain finality. All disbursements are recorded.";
 
@@ -395,6 +446,24 @@ function buildNextAction(stage: SettlementConfirmationStage): string | null {
  * Evaluates settlement confirmation progress through discrete stages and produces
  * structured, privacy-safe progress information. Pure function: never throws and
  * never mutates inputs.
+ *
+ * Stage resolution:
+ * 1. `currentStage`, matched case-insensitively. Aliases: `pending`,
+ *    `processing`, `confirmed`, `finalized`, `settled`,
+ *    `reconciliation_pending`, `reconciliation_matched`, `failed`.
+ * 2. Otherwise `status` (`settled`, `submitted`, `failed`, `cancelled`,
+ *    `reconciling`, `pending`) and `reconciliationStatus` (`pending`, `matched`).
+ * 3. `isCancelled: true` always forces `settlement_failed`.
+ * 4. With nothing reported the stage is `pending_submission`. When something
+ *    was reported but not understood, `stageRecognized` is false, severity is
+ *    `warning`, and the next action says to refresh rather than resubmit.
+ *
+ * Invalid inputs are normalized, not rejected: unsafe batch ids become
+ * `unknown-batch`, negative or non-finite timestamps are ignored, and invalid
+ * payment counts become 0 (and are then left out of messages).
+ *
+ * @param input Raw settlement state. `now` (epoch ms) makes timing deterministic.
+ * @returns Progress for display. Never contains amounts, names or addresses.
  */
 export function evaluateSettlementConfirmationProgress(
   input: SettlementConfirmationProgressInput | null | undefined,
@@ -411,38 +480,27 @@ export function evaluateSettlementConfirmationProgress(
 
   const now = normalizeTimestamp(safeInput.now) ?? Date.now();
 
-  let currentStage: SettlementConfirmationStage = mapToStage(safeInput.currentStage);
+  // Resolve the stage: explicit stage first, then the lifecycle status.
+  const rawStage = typeof safeInput.currentStage === "string" ? safeInput.currentStage.trim() : "";
+  const rawStatus = typeof safeInput.status === "string" ? safeInput.status.trim() : "";
+  const rawReconciliation =
+    typeof safeInput.reconciliationStatus === "string"
+      ? safeInput.reconciliationStatus.trim()
+      : "";
+  const resolvedStage =
+    mapToStage(rawStage) ??
+    inferStageFromStatus(safeInput.status, safeInput.reconciliationStatus);
 
-  // Handle explicit cancellation
-  if (safeInput.isCancelled || safeInput.status === "cancelled") {
+  // Something was reported but none of it could be understood.
+  const stageRecognized =
+    resolvedStage !== null || (rawStage === "" && rawStatus === "" && rawReconciliation === "");
+
+  let currentStage: SettlementConfirmationStage = resolvedStage ?? "pending_submission";
+
+  // Explicit cancellation always wins, including over a stage or an
+  // inferred status. A cancelled lifecycle status counts as cancellation.
+  if (safeInput.isCancelled === true || rawStatus.toLowerCase() === "cancelled") {
     currentStage = "settlement_failed";
-  }
-
-  // Infer stage from status if currentStage is ambiguous
-  if (
-    safeInput.currentStage === null ||
-    safeInput.currentStage === undefined ||
-    safeInput.currentStage === ""
-  ) {
-    if (safeInput.status === "settled" || safeInput.status === "confirmed_on_chain") {
-      currentStage = "confirmed_on_chain";
-    } else if (safeInput.status === "submitted") {
-      currentStage = "submitted";
-    } else if (safeInput.status === "failed" || safeInput.status === "cancelled") {
-      currentStage = "settlement_failed";
-    } else if (
-      safeInput.reconciliationStatus === "failed" ||
-      safeInput.reconciliationStatus === "mismatched"
-    ) {
-      currentStage = "settlement_failed";
-    } else if (
-      safeInput.status === "reconciling" ||
-      safeInput.reconciliationStatus === "pending"
-    ) {
-      currentStage = "reconciling";
-    } else if (safeInput.reconciliationStatus === "matched") {
-      currentStage = "reconciliation_complete";
-    }
   }
 
   const paymentCount = normalizeNonNegativeInt(safeInput.paymentCount, 0);
@@ -467,14 +525,18 @@ export function evaluateSettlementConfirmationProgress(
   const stages = buildProgressEntries(currentStage, timestamps);
 
   const stageInfo = STAGE_LABELS[currentStage];
-  const currentStageMessage = buildCurrentStageMessage(currentStage, {
-    ...safeInput,
-    paymentCount,
-    confirmedPaymentCount,
-  });
-  const nextAction = buildNextAction(currentStage);
+  const unrecognized = !stageRecognized && currentStage === "pending_submission";
+  const currentStageMessage = unrecognized
+    ? "Settlement status was not recognized, so confirmation progress is unavailable. The settlement may already have been submitted."
+    : buildCurrentStageMessage(currentStage, { paymentCount, confirmedPaymentCount });
+  // Never tell the operator to submit when the real stage is unknown: the
+  // batch may already be on-chain and a second submission could pay twice.
+  const nextAction = unrecognized
+    ? "Refresh the settlement status before taking any action. Do not resubmit this payroll run."
+    : buildNextAction(currentStage);
 
-  // Calculate elapsed and estimated remaining time
+  // Elapsed time since submission. A submission time in the future (clock
+  // skew) is clamped to zero rather than reported as negative.
   const submissionTime = submittedAt ?? now;
   const elapsedSeconds = Math.max(0, Math.floor((now - submissionTime) / 1_000));
 
@@ -496,6 +558,9 @@ export function evaluateSettlementConfirmationProgress(
     if (currentStage === "settlement_failed") {
       return "Settlement failed — no on-chain changes. Retry available.";
     }
+    if (unrecognized) {
+      return "Settlement status unavailable.";
+    }
     if (pct > 0 && pct < 100) {
       return `${pct}% complete — ${stageInfo.label}.`;
     }
@@ -513,7 +578,8 @@ export function evaluateSettlementConfirmationProgress(
   return {
     batchId,
     currentStage,
-    severity,
+    stageRecognized: !unrecognized,
+    severity: unrecognized ? "warning" : severity,
     stages,
     progressPercent,
     summary,
@@ -527,6 +593,9 @@ export function evaluateSettlementConfirmationProgress(
 
 /**
  * Convenience predicate to check if settlement is complete (terminal stage reached).
+ *
+ * @returns True for `reconciliation_complete` and `settlement_failed`. An
+ *   unrecognized stage is never complete.
  */
 export function isSettlementConfirmationComplete(
   input: SettlementConfirmationProgressInput | null | undefined,
@@ -539,17 +608,23 @@ export function isSettlementConfirmationComplete(
 }
 
 /**
- * Formats a duration in seconds into a concise human-readable string.
+ * Formats a duration in seconds into a concise human-readable string, rounding
+ * fractional seconds up: `0` → `0s`, `59.5` → `1m`, `65` → `1m 5s`.
+ *
+ * @returns `"unknown"` for negative or non-finite input.
  */
 export function formatSettlementDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
     return "unknown";
   }
-  if (seconds < 60) {
-    return `${Math.ceil(seconds)}s`;
+  // Round up once, before splitting, so 59.5 reads "1m" (not "60s") and
+  // 119.6 reads "2m" (not "1m 60s").
+  const total = Math.ceil(seconds);
+  if (total < 60) {
+    return `${total}s`;
   }
-  const minutes = Math.floor(seconds / 60);
-  const remSeconds = Math.round(seconds % 60);
+  const minutes = Math.floor(total / 60);
+  const remSeconds = total % 60;
   if (remSeconds === 0) {
     return `${minutes}m`;
   }
