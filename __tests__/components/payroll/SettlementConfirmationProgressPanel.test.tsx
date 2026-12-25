@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { SettlementConfirmationProgressPanel } from "@/components/payroll/SettlementConfirmationProgressPanel";
 
@@ -419,6 +419,69 @@ describe("SettlementConfirmationProgressPanel", () => {
         ),
       ).toBeInTheDocument();
       expect(screen.getByText(/unknown-batch/)).toBeInTheDocument();
+    });
+  });
+
+  describe("#1141 — unavailable state and callbacks", () => {
+    it("shows a warning and a do-not-resubmit action for an unrecognized stage", () => {
+      render(
+        <SettlementConfirmationProgressPanel
+          input={{ batchId: "batch_unknown", currentStage: "on_hold", now: NOW }}
+        />,
+      );
+      const panel = screen.getByTestId("settlement-confirmation-progress-panel");
+      expect(panel).toHaveAttribute("data-severity", "warning");
+      expect(panel).toHaveAttribute("data-stage-recognized", "false");
+      expect(screen.getByTestId("settlement-current-stage-message")).toHaveTextContent(
+        /not recognized/,
+      );
+      expect(screen.getByTestId("settlement-next-action")).toHaveTextContent(/Do not resubmit/);
+      expect(screen.queryByText(/Confirm Payroll Run/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/on_hold/)).not.toBeInTheDocument();
+    });
+
+    it("calls onProgressChange once per stage, including terminal stages", () => {
+      const onProgressChange = vi.fn();
+      const { rerender } = render(
+        <SettlementConfirmationProgressPanel
+          input={{ batchId: "batch_cb", currentStage: "submitted", now: NOW }}
+          onProgressChange={onProgressChange}
+        />,
+      );
+      expect(onProgressChange).toHaveBeenCalledTimes(1);
+      expect(onProgressChange).toHaveBeenLastCalledWith("submitted");
+
+      rerender(
+        <SettlementConfirmationProgressPanel
+          input={{ batchId: "batch_cb", currentStage: "submitted", now: NOW + ONE_SECOND }}
+          onProgressChange={onProgressChange}
+        />,
+      );
+      expect(onProgressChange).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <SettlementConfirmationProgressPanel
+          input={{ batchId: "batch_cb", currentStage: "failed", now: NOW + ONE_MINUTE }}
+          onProgressChange={onProgressChange}
+        />,
+      );
+      expect(onProgressChange).toHaveBeenCalledTimes(2);
+      expect(onProgressChange).toHaveBeenLastCalledWith("settlement_failed");
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+    });
+
+    it("does not show elapsed time for a submission time in the future", () => {
+      render(
+        <SettlementConfirmationProgressPanel
+          input={{
+            batchId: "batch_skew",
+            currentStage: "submitted",
+            submittedAt: NOW + ONE_MINUTE,
+            now: NOW,
+          }}
+        />,
+      );
+      expect(screen.queryByText(/Elapsed:/)).not.toBeInTheDocument();
     });
   });
 });

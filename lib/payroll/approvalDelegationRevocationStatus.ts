@@ -43,6 +43,26 @@ export interface ApprovalDelegationRevocationStatus {
   warningCode: "DELEGATION_REVOKED" | "PENDING_REVOCATION" | null;
 }
 
+function privacySafeDelegateName(value: string | null | undefined): string {
+  const name = value?.trim();
+  if (!name || name.length > 64 || /[@$]|[\d]{4,}/.test(name)) {
+    return "delegate";
+  }
+  return name;
+}
+
+function privacySafeRevocationReason(value: string | null | undefined): string | null {
+  const reason = value?.trim();
+  if (
+    !reason ||
+    reason.length > 120 ||
+    /\$|USD|amount|salary|payment|employee|[\d]{2,}/i.test(reason)
+  ) {
+    return null;
+  }
+  return reason;
+}
+
 /**
  * Determines whether a delegated approval has been revoked and computes
  * the revocation status with actionable messaging.
@@ -68,16 +88,18 @@ export function evaluateApprovalDelegationRevocation(
 
   const revokedAt = revocation.revokedAt || null;
   const revokedBy = revocation.revokedBy || null;
-  const reason = revocation.reason ? ` (${revocation.reason})` : "";
+  const reason = privacySafeRevocationReason(revocation.reason);
+  const reasonText = reason ? ` (${reason})` : "";
+  const safeDelegateName = privacySafeDelegateName(delegateName);
 
-  let message = `This delegated approval for ${delegateName} has been revoked`;
+  let message = `This delegated approval for ${safeDelegateName} has been revoked`;
   if (revokedAt) {
     message += ` on ${formatDate(revokedAt)}`;
   }
   if (revokedBy) {
     message += ` by ${revokedBy}`;
   }
-  message += reason + ". Reinstate the delegation if needed.";
+  message += reasonText + ". Reinstate the delegation if needed.";
 
   return {
     status: "revoked",
@@ -152,11 +174,14 @@ export function evaluateDelegationLifecycle(
   delegateName?: string,
 ): DelegationLifecycleStatus {
   const revocationStatus = evaluateApprovalDelegationRevocation(revocation, delegateName);
+  const revokedAtTime =
+    revocationStatus.revokedAt ? Date.parse(revocationStatus.revokedAt) : NaN;
+  const expiresAtTime = expiresAt ? Date.parse(expiresAt) : NaN;
   const revokedEarly =
     revocationStatus.isRevoked &&
-    expiresAt &&
-    new Date(revocationStatus.revokedAt!).getTime() <
-      new Date(expiresAt).getTime();
+    Number.isFinite(revokedAtTime) &&
+    Number.isFinite(expiresAtTime) &&
+    revokedAtTime < expiresAtTime;
 
   return {
     ...revocationStatus,

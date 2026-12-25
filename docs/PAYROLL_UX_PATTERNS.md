@@ -1334,3 +1334,38 @@ they do not expose employee records or salary values.
 
 - **Zero Compensation or Employee Exposure:** Boundary recovery messages, alert banners, and live region announcements use calendar dates (YYYY-MM-DD), template names, and day counts only; they never handle or expose individual employee records, names, wallet keys, or salary values.
 
+## #1067 #1068 #1069 #1070 — Payroll Adjustment Preview Results
+
+Before an operator submits a payroll adjustment (a salary commitment amendment), the dashboard shows a preview of what reviewers will see and whether it can go through.
+
+### Files
+
+- `lib/payroll/adjustmentPreviewResult.ts` — `buildAdjustmentPreviewResult` builds the preview.
+- `lib/payroll/adjustmentPreviewValidation.ts` — `validateAdjustmentPreviewResult` checks a preview before it is shown.
+- `components/payroll/AdjustmentPreviewResultPanel.tsx` — renders the preview.
+- Tests: `__tests__/lib/payroll/adjustmentPreviewResult.test.ts`, `adjustmentPreviewValidation.test.ts`, `adjustmentPreviewEndToEnd.test.ts`, and `__tests__/adjustment-preview-result-panel.test.tsx`.
+
+### Statuses
+
+| Status | Meaning | Can submit |
+| --- | --- | --- |
+| `ready` | No findings and no escalation. | Yes |
+| `needs_attention` | Warnings, or a late adjustment that needs senior or executive review. | Yes |
+| `blocked` | At least one error finding. | No |
+
+### Findings
+
+Each finding has a code, a severity (`error`, `warning`, `info`), fixed message copy and a next step. They are ordered errors first. Errors: invalid input, missing employee reference, period or commitment, no-op commitment, non-sequential version, non-pending status, stale commitment, policy violation, employee not on the run. Warnings: late adjustment, unreadable timestamps. Info: missing rationale.
+
+Stale and policy checks reuse `validateAmendmentPlan`, so the preview is never more permissive than the existing amendment review.
+
+### Validation
+
+The panel treats its `result` prop as untrusted. `validateAdjustmentPreviewResult` checks the shape and length limits, that `status`, `canSubmit` and `counts` agree with the findings, and that no sensitive keys or values are present. If it fails, the panel shows a generic "Preview unavailable" notice and none of the result.
+
+### Privacy
+
+- Only the employee reference, period, asset code, versions and shortened commitment digests appear.
+- Operator free text (rationale, stale reason, policy reason) is never copied in.
+- An identifier that looks like a secret, full hash or amount is dropped and reported as missing.
+- Validation errors name the field only, never its value or key. Nothing here logs.

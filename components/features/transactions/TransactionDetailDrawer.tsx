@@ -27,6 +27,8 @@ import Badge from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { PayrollTransaction } from "@/types";
 import { formatPeriodLabel } from "@/lib/date/periodLabel";
+import { SettlementConfirmationProgressPanel } from "@/components/payroll/SettlementConfirmationProgressPanel";
+import { buildSettlementConfirmationInputFromRun } from "@/lib/payroll/settlementConfirmationProgress";
 
 interface TransactionDetailDrawerProps {
   transaction: PayrollTransaction | null;
@@ -315,6 +317,13 @@ function TransactionDetailDrawer({
                   </div>
                 )}
               </div>
+            </section>
+
+            {/* Settlement Confirmation Progress */}
+            <section>
+              <SettlementConfirmationProgressPanel
+                input={buildSettlementConfirmationInputFromRun(transaction)}
+              />
             </section>
 
             {/* Blockchain Details */}

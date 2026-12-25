@@ -11,6 +11,7 @@ import { withCors, handleOptions } from "@/lib/api/cors";
 import { updatePayrollStatusSchema, parseBody, cancelPayrollSchema } from "@/lib/api/validation";
 import { sanitizeCancellationDetail } from "@/lib/payroll/cancellation";
 import { MOCK_PAYROLL_RUNS } from "@/lib/api/mockData";
+import { diagnosePayrollRunRetry } from "@/src/payroll/payoutRetryDiagnostics";
 
 interface RouteContext {
   params: { id: string };
@@ -199,6 +200,31 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     const parsed = parseBody(updatePayrollStatusSchema, body);
     if (!parsed.success) {
       return withCors(validationErrorResponse(parsed.errors), request);
+    }
+
+    // Moving a run back to "pending" retries it, so check eligibility here too:
+    // the recovery UI's disabled button does not stop a direct API call.
+    if (parsed.data.status === "pending") {
+      const settled = Boolean(
+        payroll.receiptId || (payroll.transactionHash && payroll.status === "verified"),
+      );
+      if (settled) {
+        return withCors(
+          errorResponse(
+            "RETRY_NOT_ALLOWED",
+            "This payout already has a settlement receipt and cannot be retried.",
+            409,
+          ),
+          request,
+        );
+      }
+
+      if (payroll.status === "failed" || payroll.status === "cancelled") {
+        const report = diagnosePayrollRunRetry(payroll);
+        if (!report.canRetry) {
+          return withCors(errorResponse("RETRY_NOT_ALLOWED", report.summary, 409), request);
+        }
+      }
     }
 
     const sanitizedPatch =
