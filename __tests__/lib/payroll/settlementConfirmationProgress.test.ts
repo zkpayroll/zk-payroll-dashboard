@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildSettlementConfirmationInputFromRun,
   evaluateSettlementConfirmationProgress,
   formatSettlementDuration,
   isSettlementConfirmationComplete,
@@ -506,6 +507,340 @@ describe("settlementConfirmationProgress (#1059)", () => {
         expect(result.nextAction).not.toBeNull();
         expect(result.nextAction).toBeTruthy();
       }
+    });
+  });
+
+  describe("#1141 — stage timeline timestamps", () => {
+    it("exits each stage when the next stage is entered", () => {
+      const submittedAt = NOW - 4 * ONE_MINUTE;
+      const confirmedAt = NOW - 3 * ONE_MINUTE;
+      const reconciliationStartedAt = NOW - 2 * ONE_MINUTE;
+      const reconciliationCompletedAt = NOW - ONE_MINUTE;
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_timeline",
+        currentStage: "reconciliation_complete",
+        submittedAt,
+        confirmedAt,
+        reconciliationStartedAt,
+        reconciliationCompletedAt,
+        now: NOW,
+      });
+      const byStage = Object.fromEntries(result.stages.map((e) => [e.stage, e]));
+
+      expect(byStage.pending_submission.exitedAt).toBe(submittedAt);
+      expect(byStage.submitted.enteredAt).toBe(submittedAt);
+      // in_flight has no timestamp, so submitted has no known exit.
+      expect(byStage.submitted.exitedAt).toBeUndefined();
+      expect(byStage.in_flight.enteredAt).toBeUndefined();
+      expect(byStage.in_flight.exitedAt).toBe(confirmedAt);
+      expect(byStage.confirmed_on_chain.enteredAt).toBe(confirmedAt);
+      expect(byStage.confirmed_on_chain.exitedAt).toBe(reconciliationStartedAt);
+      expect(byStage.reconciling.enteredAt).toBe(reconciliationStartedAt);
+      expect(byStage.reconciling.exitedAt).toBe(reconciliationCompletedAt);
+      expect(byStage.reconciliation_complete.enteredAt).toBe(reconciliationCompletedAt);
+      expect(byStage.reconciliation_complete.exitedAt).toBeUndefined();
+    });
+
+    it("does not give the current stage an exit time from a later timestamp", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_timeline_current",
+        currentStage: "confirmed_on_chain",
+        confirmedAt: NOW - 30 * ONE_SECOND,
+        reconciliationStartedAt: NOW - 10 * ONE_SECOND,
+        now: NOW,
+      });
+      expect(result.stages[3]?.exitedAt).toBeUndefined();
+    });
+
+    it("leaves every stage unreached and untimed after a failure", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_failed_timeline",
+        currentStage: "failed",
+        submittedAt: NOW - ONE_MINUTE,
+        now: NOW,
+      });
+      expect(result.stages.every((e) => !e.reached && e.enteredAt === undefined)).toBe(true);
+      expect(result.progressPercent).toBe(0);
+    });
+  });
+
+  describe("#1141 — stage resolution and cancellation", () => {
+    it("matches stage names case-insensitively and with surrounding spaces", () => {
+      expect(
+        evaluateSettlementConfirmationProgress({ currentStage: "  Confirmed  ", now: NOW }).currentStage,
+      ).toBe("confirmed_on_chain");
+      expect(
+        evaluateSettlementConfirmationProgress({ currentStage: "PROCESSING", now: NOW }).currentStage,
+      ).toBe("in_flight");
+    });
+
+    it("lets explicit cancellation win over an inferred settled status", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_cancel_settled",
+        status: "settled",
+        isCancelled: true,
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("settlement_failed");
+    });
+
+    it("lets a cancelled status override an explicit stage", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_stage_cancelled",
+        currentStage: "in_flight",
+        status: " CANCELLED ",
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("settlement_failed");
+    });
+
+    it("treats a cancelled status as failed instead of awaiting submission", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_status_cancelled",
+        status: "Cancelled",
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("settlement_failed");
+      expect(result.nextAction).not.toMatch(/Confirm Payroll Run/);
+    });
+
+    it("falls back to status when the stage name is unrecognized", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_bad_stage_good_status",
+        currentStage: "mystery",
+        status: "submitted",
+        now: NOW,
+      });
+      expect(result.currentStage).toBe("submitted");
+      expect(result.stageRecognized).toBe(true);
+    });
+
+    it("reports nothing reported as recognized pending_submission", () => {
+      const result = evaluateSettlementConfirmationProgress({ batchId: "b", now: NOW });
+      expect(result.stageRecognized).toBe(true);
+      expect(result.nextAction).toMatch(/Confirm Payroll Run/);
+    });
+  });
+
+  describe("#1141 — unrecognized (unavailable) state", () => {
+    it.each([
+      [{ currentStage: "on_hold" }],
+      [{ status: "queued_somewhere" }],
+      [{ reconciliationStatus: "disputed" }],
+    ])("warns and never asks to resubmit for %o", (partial) => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_unknown",
+        submittedAt: NOW - ONE_MINUTE,
+        now: NOW,
+        ...partial,
+      });
+      expect(result.stageRecognized).toBe(false);
+      expect(result.currentStage).toBe("pending_submission");
+      expect(result.severity).toBe("warning");
+      expect(result.summary).toBe("Settlement status unavailable.");
+      expect(result.currentStageMessage).toMatch(/not recognized/);
+      expect(result.nextAction).toMatch(/Do not resubmit/);
+      expect(result.nextAction).not.toMatch(/Confirm Payroll Run/);
+      expect(isSettlementConfirmationComplete(partial)).toBe(false);
+    });
+
+    it("does not echo the unrecognized value", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "paid Ada Okafor 8500 USDC",
+        now: NOW,
+      });
+      const text = JSON.stringify(result);
+      expect(text).not.toContain("Ada");
+      expect(text).not.toContain("8500");
+    });
+  });
+
+  describe("#1141 — payment count and timing boundaries", () => {
+    it("floors fractional counts before showing them", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "confirmed_on_chain",
+        paymentCount: 10.9,
+        confirmedPaymentCount: 9.5,
+        now: NOW,
+      });
+      expect(result.currentStageMessage).toContain("9 of 10 payments");
+    });
+
+    it("hides counts when the confirmed count is invalid", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "confirmed_on_chain",
+        paymentCount: 4,
+        confirmedPaymentCount: -1,
+        now: NOW,
+      });
+      expect(result.currentStageMessage).not.toMatch(/-1/);
+    });
+
+    it("clamps elapsed time to zero when submission is in the future", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "submitted",
+        submittedAt: NOW + ONE_MINUTE,
+        now: NOW,
+      });
+      expect(result.elapsedSeconds).toBe(0);
+    });
+
+    it("reports zero remaining once the estimate has passed", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "submitted",
+        submittedAt: NOW - ONE_HOUR,
+        now: NOW,
+      });
+      expect(result.estimatedRemainingSeconds).toBe(0);
+    });
+
+    it("ignores negative and non-finite timestamps", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        currentStage: "reconciling",
+        submittedAt: -5,
+        confirmedAt: Number.NaN,
+        reconciliationStartedAt: Number.POSITIVE_INFINITY,
+        now: NOW,
+      });
+      expect(result.stages.every((e) => e.enteredAt === undefined)).toBe(true);
+      expect(result.lastUpdatedAt).toBe(NOW);
+    });
+  });
+
+  describe("#1141 — formatSettlementDuration rounding boundaries", () => {
+    it("rounds up once before splitting into minutes", () => {
+      expect(formatSettlementDuration(0.2)).toBe("1s");
+      expect(formatSettlementDuration(59.5)).toBe("1m");
+      expect(formatSettlementDuration(119.6)).toBe("2m");
+      expect(formatSettlementDuration(60.4)).toBe("1m 1s");
+      expect(formatSettlementDuration(3600)).toBe("60m");
+    });
+  });
+
+  describe("evaluateSettlementConfirmationProgress — boundary and failure hardening", () => {
+    it("maps status cancelled and mismatched/failed reconciliation to settlement_failed", () => {
+      const cancelled = evaluateSettlementConfirmationProgress({
+        batchId: "batch_cancelled",
+        status: "cancelled",
+        now: NOW,
+      });
+      expect(cancelled.currentStage).toBe("settlement_failed");
+      expect(cancelled.severity).toBe("error");
+
+      const mismatched = evaluateSettlementConfirmationProgress({
+        batchId: "batch_mismatched",
+        reconciliationStatus: "mismatched",
+        now: NOW,
+      });
+      expect(mismatched.currentStage).toBe("settlement_failed");
+
+      const reconFailed = evaluateSettlementConfirmationProgress({
+        batchId: "batch_recon_failed",
+        reconciliationStatus: "failed",
+        now: NOW,
+      });
+      expect(reconFailed.currentStage).toBe("settlement_failed");
+    });
+
+    it("clamps negative elapsed time when submittedAt is in the future", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_future",
+        currentStage: "submitted",
+        submittedAt: NOW + 60 * ONE_SECOND,
+        now: NOW,
+      });
+
+      expect(result.elapsedSeconds).toBe(0);
+    });
+
+    it("clamps confirmedPaymentCount to paymentCount", () => {
+      const result = evaluateSettlementConfirmationProgress({
+        batchId: "batch_clamped_counts",
+        currentStage: "confirmed_on_chain",
+        paymentCount: 10,
+        confirmedPaymentCount: 25,
+        now: NOW,
+      });
+
+      expect(result.currentStageMessage).toContain("10 of 10 payments");
+    });
+  });
+
+  describe("buildSettlementConfirmationInputFromRun", () => {
+    it("maps a verified matched payroll run to reconciliation_complete", () => {
+      const input = buildSettlementConfirmationInputFromRun(
+        {
+          id: "tx_001",
+          status: "verified",
+          employeeCount: 12,
+          proof: "0xzkproof_abc",
+          txHash: "hash123",
+          createdAt: "2025-02-28T09:00:00Z",
+          timestamp: "2025-02-28T09:01:00Z",
+          executedAt: "2025-02-28T09:01:00Z",
+          reconciliationStatus: "matched",
+          reconciliationDetails: {
+            processedCount: 12,
+            totalCount: 12,
+            lastReconciliedAt: "2025-02-28T09:02:00Z",
+          },
+        },
+        Date.parse("2025-02-28T09:03:00Z"),
+      );
+
+      const evaluated = evaluateSettlementConfirmationProgress(input);
+      expect(evaluated.currentStage).toBe("reconciliation_complete");
+      expect(evaluated.progressPercent).toBe(100);
+      expect(evaluated.severity).toBe("success");
+    });
+
+    it("maps a pending run with a transaction hash to in_flight", () => {
+      const input = buildSettlementConfirmationInputFromRun(
+        {
+          id: "tx_003",
+          status: "pending",
+          employeeCount: 5,
+          proof: "",
+          txHash: "pending_hash",
+          createdAt: "2025-03-31T09:00:00Z",
+          timestamp: "2025-03-31T09:00:00Z",
+          reconciliationStatus: "pending",
+        },
+        Date.parse("2025-03-31T09:00:20Z"),
+      );
+
+      const evaluated = evaluateSettlementConfirmationProgress(input);
+      expect(evaluated.currentStage).toBe("in_flight");
+      expect(evaluated.progressPercent).toBe(40);
+      expect(evaluated.elapsedSeconds).toBe(20);
+    });
+
+    it("maps a failed or cancelled run to settlement_failed", () => {
+      const failed = evaluateSettlementConfirmationProgress(
+        buildSettlementConfirmationInputFromRun({
+          id: "tx_005",
+          status: "failed",
+          employeeCount: 2,
+          proof: "",
+          createdAt: "2025-05-31T09:00:00Z",
+          timestamp: "2025-05-31T09:00:00Z",
+        }),
+      );
+      expect(failed.currentStage).toBe("settlement_failed");
+      expect(failed.severity).toBe("error");
+      expect(failed.progressPercent).toBe(0);
+
+      const cancelled = evaluateSettlementConfirmationProgress(
+        buildSettlementConfirmationInputFromRun({
+          id: "tx_004",
+          status: "cancelled",
+          employeeCount: 1,
+          proof: "",
+          createdAt: "2025-04-30T09:00:00Z",
+          timestamp: "2025-04-30T09:00:00Z",
+        }),
+      );
+      expect(cancelled.currentStage).toBe("settlement_failed");
     });
   });
 });

@@ -3,6 +3,7 @@ import {
   evaluatePayrollDraftLockState,
   formatPayrollDraftLockDescription,
   isPayrollDraftLocked,
+  resolvePayrollDraftLockState,
   validatePayrollDraftLockState,
 } from "@/lib/payroll/draftLockState";
 
@@ -112,5 +113,37 @@ describe("payroll draft lock state", () => {
       lockExpiresAt: "2026-12-18T18:00:00.000Z",
     };
     expect(isPayrollDraftLocked(lock, now)).toBe(false);
+    expect(resolvePayrollDraftLockState(lock, now).status).toBe("expired");
+    expect(resolvePayrollDraftLockState(lock, now - 1).status).toBe("locked");
+  });
+
+  it("ignores stale lock metadata when isLocked is false", () => {
+    const state = evaluatePayrollDraftLockState(
+      {
+        isLocked: false,
+        lockedBy: "operator-1",
+        lockedAt: "2026-12-18T17:30:00.000Z",
+        lockExpiresAt: "2026-12-18T18:30:00.000Z",
+      },
+      now,
+    );
+
+    expect(state.status).toBe("unlocked");
+    expect(state.isLocked).toBe(false);
+    expect(state.lockedBy).toBeNull();
+    expect(formatPayrollDraftLockDescription({ isLocked: false }, now)).toBeNull();
+  });
+
+  it("formats invalid lock descriptions without exposing raw metadata", () => {
+    expect(
+      formatPayrollDraftLockDescription(
+        {
+          isLocked: true,
+          lockedBy: "admin@zkpayroll.io",
+          lockedAt: "invalid",
+        },
+        now,
+      ),
+    ).toBe("Draft lock needs attention");
   });
 });
