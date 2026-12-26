@@ -4,8 +4,17 @@
  * Validates recipient payment preference status and configuration to prevent
  * misconfiguration, unintended asset disbursements, or operational errors.
  *
- * Privacy: warnings use only privacy-safe recipient labels and preference
- * metadata, never amounts, salary data, or wallet contents.
+ * This module validates payment preference status and generates contextual warnings:
+ * - Preferred asset/token mismatches with company defaults (`ASSET_MISMATCH`, info)
+ * - Unverified payment preferences (`UNVERIFIED_PREFERENCE`, warning)
+ * - Inactive payment preferences (`INACTIVE_PREFERENCE`, error — sets `isValid: false`)
+ * - Missing fallback preferences (`MISSING_FALLBACK`, info)
+ * - Non-standard settlement schedules (`NON_STANDARD_SCHEDULE`, info)
+ * - Invalid input/status, missing or unsupported preferred assets, duplicate fallback
+ *   assets, and invalid verification timestamps or settlement schedules
+ *
+ * Privacy: warnings sanitize recipient labels and identifiers (`privacySafeRecipientLabel`)
+ * so emails, amounts, salary data, long keys, and wallet contents are never exposed.
  */
 
 export type RecipientPaymentPreferenceStatus =
@@ -147,11 +156,12 @@ function resolveEvaluatedStatus(
 
 /**
  * Validates a recipient's payment preferences and status, surfacing contextual warnings.
+ * Returns `isValid: false` when any warning has `level: "error"` (e.g. `INACTIVE_PREFERENCE`).
  *
  * @param preference The recipient's payment preference configuration.
  * @param companyDefaultAsset The company's default or primary asset for comparison.
  * @param now Reference epoch ms timestamp for verification timestamp validation.
- * @returns Validation result with evaluated status and warnings.
+ * @returns Validation result with evaluated status, warnings, and an ISO `validatedAt` timestamp.
  */
 export function validateRecipientPaymentPreference(
   preference: RecipientPaymentPreference,
