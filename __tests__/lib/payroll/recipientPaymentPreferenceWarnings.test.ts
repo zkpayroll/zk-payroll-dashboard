@@ -465,6 +465,150 @@ describe("recipientPaymentPreferenceWarnings", () => {
     });
   });
 
+  describe("recipient payment preference status coverage (#1138)", () => {
+    it("falls back to generic Recipient label when label and id contain sensitive patterns", () => {
+      const result = validateRecipientPaymentPreference(
+        {
+          id: "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
+          label: "alice@example.com",
+          preferredAsset: "USDC",
+          isVerified: false,
+          isActive: false,
+        },
+        "XLM",
+      );
+
+      expect(result.isValid).toBe(false);
+      for (const warning of result.warnings) {
+        expect(warning.message).toMatch(/^Recipient/);
+        expect(warning.message).not.toContain("alice@example.com");
+        expect(warning.message).not.toContain("GAAZI4");
+      }
+    });
+
+    it("falls back to generic Recipient label for long labels and labels with 4+ consecutive digits", () => {
+      const longLabel = validateRecipientPaymentPreference({
+        id: "abcdefghijklmnopqrstuvwxyz1234",
+        label: "A".repeat(65),
+        preferredAsset: "USDC",
+        isVerified: false,
+      });
+      expect(longLabel.warnings[0]?.message).toMatch(/^Recipient/);
+
+      const digitLabel = validateRecipientPaymentPreference({
+        id: "r1",
+        label: "Employee 1234",
+        preferredAsset: "USDC",
+        isVerified: false,
+      });
+      expect(digitLabel.warnings[0]?.message).toMatch(/^r1/);
+    });
+
+    it("handles all settlementSchedule values accurately", () => {
+      const standard = validateRecipientPaymentPreference(
+        {
+          id: "sched-1",
+          preferredAsset: "USDC",
+          fallbackAsset: "XLM",
+          isVerified: true,
+          isActive: true,
+          settlementSchedule: "standard",
+        },
+        "USDC",
+      );
+      expect(standard.isValid).toBe(true);
+      expect(standard.warnings).toEqual([]);
+
+      for (const schedule of ["accelerated", "deferred", "custom"] as const) {
+        const result = validateRecipientPaymentPreference(
+          {
+            id: `sched-${schedule}`,
+            preferredAsset: "USDC",
+            fallbackAsset: "XLM",
+            isVerified: true,
+            isActive: true,
+            settlementSchedule: schedule,
+          },
+          "USDC",
+        );
+        expect(result.isValid).toBe(true);
+        const warning = result.warnings.find((w) => w.code === "NON_STANDARD_SCHEDULE");
+        expect(warning?.level).toBe("info");
+        expect(warning?.message).toContain(schedule);
+      }
+    });
+
+    it("treats omitted isVerified and isActive flags as non-blocking", () => {
+      const result = validateRecipientPaymentPreference(
+        {
+          id: "rec-default-flags",
+          label: "Jordan",
+          preferredAsset: "USDC",
+          fallbackAsset: "EURC",
+        },
+        "USDC",
+      );
+
+      expect(result.isValid).toBe(true);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("skips asset-dependent checks when preferredAsset is not set", () => {
+      const result = validateRecipientPaymentPreference(
+        {
+          id: "rec-no-asset",
+          label: "Taylor",
+          isVerified: false,
+          isActive: false,
+        },
+        "USDC",
+      );
+
+      expect(result.isValid).toBe(true);
+      expect(result.warnings).toEqual([]);
+    });
+
+    it("correctly separates warning and critical entries in batch validation", () => {
+      const batch = validateRecipientPaymentPreferences(
+        [
+          {
+            id: "ok",
+            label: "Ok",
+            preferredAsset: "USDC",
+            fallbackAsset: "XLM",
+            isVerified: true,
+            isActive: true,
+          },
+          {
+            id: "warn-only",
+            label: "Warn",
+            preferredAsset: "USDC",
+            fallbackAsset: "XLM",
+            isVerified: false,
+            isActive: true,
+          },
+          {
+            id: "critical",
+            label: "Crit",
+            preferredAsset: "USDC",
+            fallbackAsset: "XLM",
+            isVerified: true,
+            isActive: false,
+          },
+        ],
+        "USDC",
+      );
+
+      expect(filterPreferencesWithWarnings(batch).map((v) => v.recipientId)).toEqual([
+        "warn-only",
+        "critical",
+      ]);
+      expect(getCriticalPreferenceWarnings(batch).map((v) => v.recipientId)).toEqual([
+        "critical",
+      ]);
+    });
+  });
+
   describe("recipient payment preference status validation", () => {
     const FIXED_NOW = Date.parse("2026-12-18T18:00:00.000Z");
 

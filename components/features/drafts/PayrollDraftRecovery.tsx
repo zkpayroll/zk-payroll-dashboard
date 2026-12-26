@@ -29,11 +29,12 @@ const STATUS_CONFIG: Record<DraftStatus, { label: string; color: string; bg: str
   discarded: { label: "Discarded", color: "text-gray-500", bg: "bg-gray-50 border-gray-200", icon: <Trash2 className="w-3.5 h-3.5" /> },
 };
 
-function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
+function DraftRow({ draft, onRecover, onDiscard, onDelete, onReleaseLock }: {
   draft: PayrollDraft;
   onRecover: () => void;
   onDiscard: () => void;
   onDelete: () => void;
+  onReleaseLock: () => void;
 }) {
   const config = STATUS_CONFIG[draft.status];
   const isExpired = new Date(draft.expiresAt) < new Date();
@@ -79,15 +80,52 @@ function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
             >
               <Lock className="w-3 h-3 shrink-0" />
               <span>Locked by {lockState.lockedBy ?? "another operator"}</span>
+              {lockState.lockExpiresAt && (
+                <span className="text-muted-foreground font-normal">
+                  &middot; Expires {new Date(lockState.lockExpiresAt).toLocaleTimeString()}
+                </span>
+              )}
             </div>
           )}
           {lockState.status === "expired" && (
             <div
               data-testid="draft-lock-state"
-              className="flex items-center gap-1.5 mt-1.5 text-xs text-muted-foreground"
+              className="flex items-center gap-2 mt-1.5 text-xs text-muted-foreground flex-wrap"
             >
-              <Lock className="w-3 h-3 shrink-0" />
-              <span>Draft lock expired</span>
+              <span className="flex items-center gap-1.5 text-amber-700 font-medium">
+                <Lock className="w-3 h-3 shrink-0" />
+                Draft lock expired
+              </span>
+              <span>Lock metadata can be cleared to resume editing.</span>
+              <button
+                type="button"
+                data-testid={`release-lock-${draft.id}`}
+                onClick={onReleaseLock}
+                className="text-blue-700 hover:underline font-medium"
+              >
+                Release expired lock
+              </button>
+            </div>
+          )}
+          {lockState.status === "invalid" && (
+            <div
+              data-testid="draft-lock-state"
+              role="alert"
+              className="flex items-center gap-2 mt-1.5 text-xs text-red-700 flex-wrap"
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                Draft lock needs attention
+              </span>
+              <span>Clear invalid lock metadata before recovering.</span>
+              <button
+                type="button"
+                data-testid={`release-lock-${draft.id}`}
+                onClick={onReleaseLock}
+                className="text-red-800 hover:underline font-medium"
+              >
+                Clear invalid lock
+              </button>
             </div>
           )}
           {lockState.status === "invalid" && (
@@ -124,7 +162,7 @@ function DraftRow({ draft, onRecover, onDiscard, onDelete }: {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {draft.status === "draft" && !isExpired && !lockState.isLocked && (
+          {draft.status === "draft" && !isExpired && !lockState.isLocked && lockState.status !== "invalid" && (
             <button
               onClick={onRecover}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
@@ -181,6 +219,7 @@ export default function PayrollDraftRecovery({ showLastUpdated }: PayrollDraftRe
     recoverDraft,
     discardDraft,
     removeDraft,
+    unlockDraft,
     cleanupExpired,
     getFilteredDrafts,
     addDraft,
@@ -189,6 +228,11 @@ export default function PayrollDraftRecovery({ showLastUpdated }: PayrollDraftRe
   const filteredDrafts = getFilteredDrafts();
   const draftCount = drafts.filter((d) => d.status === "draft").length;
   const expiredCount = drafts.filter((d) => d.status === "expired").length;
+  const lockedCount = drafts.filter((d) => evaluatePayrollDraftLockState(d).isLocked).length;
+  const recoverableLockCount = drafts.filter((d) => {
+    const status = evaluatePayrollDraftLockState(d).status;
+    return status === "expired" || status === "invalid";
+  }).length;
 
   useEffect(() => {
     cleanupExpired();
@@ -248,6 +292,18 @@ export default function PayrollDraftRecovery({ showLastUpdated }: PayrollDraftRe
             <span className="flex items-center gap-1.5 text-red-600">
               <AlertTriangle className="w-4 h-4" />
               {expiredCount} expired
+            </span>
+          )}
+          {lockedCount > 0 && (
+            <span data-testid="locked-draft-count" className="flex items-center gap-1.5 text-amber-700">
+              <Lock className="w-4 h-4" />
+              {lockedCount} locked
+            </span>
+          )}
+          {recoverableLockCount > 0 && (
+            <span data-testid="recoverable-lock-count" className="flex items-center gap-1.5 text-orange-700">
+              <Lock className="w-4 h-4" />
+              {recoverableLockCount} lock{recoverableLockCount === 1 ? "" : "s"} recoverable
             </span>
           )}
         </div>
@@ -318,6 +374,7 @@ export default function PayrollDraftRecovery({ showLastUpdated }: PayrollDraftRe
               onRecover={() => handleRecover(draft.id)}
               onDiscard={() => discardDraft(draft.id)}
               onDelete={() => removeDraft(draft.id)}
+              onReleaseLock={() => unlockDraft(draft.id)}
             />
           ))
         )}
