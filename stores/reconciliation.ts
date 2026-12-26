@@ -62,6 +62,8 @@ export function getMismatchReason(
   observedRoot: string | null
 ): string | null {
   if (!expectedRoot && !observedRoot) return null;
+  // Matching roots have no mismatch to explain.
+  if (expectedRoot && observedRoot && expectedRoot === observedRoot) return null;
   if (!expectedRoot) return "Expected root not available — batch commitment was not recorded";
   if (!observedRoot) return "Observed root not available — on-chain event not yet received";
   if (expectedRoot.length !== observedRoot.length) return "Root length differs — structural mismatch";
